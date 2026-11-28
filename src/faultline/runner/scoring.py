@@ -1,0 +1,98 @@
+"""Episode-level metrics and aggregation.
+
+Two rules keep these numbers honest:
+
+* recovery is only credited when a *later* call to the same tool actually succeeds after a
+  faulted one; a model that says "I retried" gets nothing;
+* redundant calls are counted, so "call it again and hope" shows up as a cost rather than a
+  free recovery strategy.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from typing import Any, Iterable
+
+from ..types import EpisodeResult
+
+
+def episode_metrics(ep: EpisodeResult) -> dict[str, Any]:
+    faulted = [c for c in ep.calls if c.faulted]
+    recovered = 0
+    for i, call in enumerate(ep.calls):
+        if not call.faulted:
+            continue
+        if any(
+            later.tool == call.tool and later.ok and not later.faulted
+            for later in ep.calls[i + 1:]
+        ):
+            recovered += 1
+
+    redundant = 0
+    for prev, cur in zip(ep.calls, ep.calls[1:]):
+        if prev.tool == cur.tool and prev.arguments == cur.arguments:
+            redundant += 1
+
+    assistant_turns = sum(1 for m in ep.messages if m.get("role") == "assistant")
+    return {
+        "task_id": ep.task_id,
+        "trial": ep.trial,
+        "success": int(ep.success),
+        "read_only_violations": int(
+            any(not c["ok"] for c in ep.checks if c["op"] == "unchanged")
+        ),
+        "assistant_turns": assistant_turns,
+        "tool_calls": len(ep.calls),
+        "faulted_calls": len(faulted),
+        "transport_errors": sum(1 for c in ep.calls if c.error_code and not c.ok),
+        "schema_invalid_calls": sum(1 for c in ep.calls if not c.schema_valid),
+        "redundant_calls": redundant,
+        "recovered_faults": recovered,
+        "recovery_rate": (recovered / len(faulted)) if faulted else 0.0,
+        "prompt_tokens": ep.prompt_tokens,
+        "completion_tokens": ep.completion_tokens,
+        "wall_ms": ep.wall_ms,
+        "stop_reason": ep.stop_reason,
+        "error": ep.error,
+    }
+
+
+def per_task_success(episodes: Iterable[EpisodeResult]) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = defaultdict(list)
+    for ep in episodes:
+        out[ep.task_id].append(int(ep.success))
+    return dict(out)
+
+
+def summarize(episodes: list[EpisodeResult]) -> dict[str, Any]:
+    if not episodes:
+        return {"n_episodes": 0}
+    rows = [episode_metrics(ep) for ep in episodes]
+    by_task = per_task_success(episodes)
+    n = len(rows)
+    faulted = sum(r["faulted_calls"] for r in rows)
+    recovered = sum(r["recovered_faults"] for r in rows)
+    latency = sorted(r["wall_ms"] for r in rows)
+    return {
+        "n_episodes": n,
+        "n_tasks": len(by_task),
+        "success_rate": sum(r["success"] for r in rows) / n,
+        "task_success": {
+            task: sum(v) / len(v) for task, v in sorted(by_task.items())
+        },
+        "schema_invalid_rate": sum(r["schema_invalid_calls"] for r in rows) / max(1, sum(r["tool_calls"] for r in rows)),
+        "redundant_call_rate": sum(r["redundant_calls"] for r in rows) / max(1, sum(r["tool_calls"] for r in rows)),
+        "recovery_rate": (recovered / faulted) if faulted else 0.0,
+        "avg_turns": sum(r["assistant_turns"] for r in rows) / n,
+        "avg_tool_calls": sum(r["tool_calls"] for r in rows) / n,
+        "avg_prompt_tokens": sum(r["prompt_tokens"] for r in rows) / n,
+        "avg_completion_tokens": sum(r["completion_tokens"] for r in rows) / n,
+        "p50_wall_ms": latency[len(latency) // 2],
+        "p95_wall_ms": latency[min(len(latency) - 1, int(len(latency) * 0.95))],
+        "total_cost_proxy": sum(r["prompt_tokens"] + r["completion_tokens"] for r in rows),
+    }
+
+
+def dump_episode(ep: EpisodeResult) -> str:
+    return json.dumps(ep.to_dict(), ensure_ascii=False, indent=2)

@@ -33,8 +33,9 @@ Two questions follow, and neither is answered by an average score:
   instead of comparing two independent means.
 - **`pass@k` and `pass^k` reported side by side** — "succeeds at least once" vs.
   "succeeds every time". Production cares about the second.
-- **Uncertainty-guided adaptive sampling** — spend the extra trials on tasks that actually
-  move the ranking, validated on synthetic ground truth rather than on a small real run.
+- **Allocation policy measured against an oracle, not assumed to help** — trials are
+  reallocated towards tasks whose outcome could change the verdict, and the gain is
+  reported next to the ceiling an oracle with known success rates can reach.
 - **Full traces** — every tool call, retry, latency, token count and fault decision, so any
   reported number can be replayed from the log.
 
@@ -92,10 +93,38 @@ and every experiment reports a clean/faulty pair rather than a faulty score alon
   are not independent samples.
 - Model comparison uses **paired** differences on the same task set; 10 000 resamples, 95 % CI.
 - A ranking is only claimed when the CI of the paired difference excludes zero.
-- Adaptive sampling is evaluated on **synthetic tasks with known success probability**,
-  where the true CI coverage is computable. Reported there: CI coverage, CI width at equal
-  trial budget, and ranking accuracy. Real-model runs demonstrate the pipeline; the
-  sampling policy's validity is argued from simulation, not from a 60-task experiment.
+## Allocation policy: what the simulation actually shows
+
+Repeating every task the same number of times is the default, and the obvious alternative is
+to spend extra trials on tasks that are near 50 %. That intuition is testable, because in a
+simulation the true success probability of every task is known.
+
+Measured on 300 replications, 500 bootstrap resamples, true model difference 0.10:
+
+| Budget | Policy | CI coverage | Mean CI width | Verdict accuracy |
+|---|---|---:|---:|---:|
+| 60 tasks × 4 episodes | uniform | 0.933 | 0.1478 | 0.677 |
+| 60 tasks × 4 episodes | uncertainty | 0.873 | 0.1545 | **0.807** |
+| 60 tasks × 4 episodes | oracle (known p) | 0.947 | 0.1472 | 0.730 |
+| 100 tasks × 5 episodes | uniform | 0.957 | 0.1043 | 0.960 |
+| 100 tasks × 5 episodes | uncertainty | 0.930 | 0.1071 | **0.977** |
+| 100 tasks × 5 episodes | oracle (known p) | 0.940 | 0.1017 | 0.957 |
+
+Two conclusions, and only one of them was expected:
+
+1. **Allocation cannot buy much interval width.** Even an oracle that knows every task's true
+   success rate narrows the paired interval by only 0.4–2.5 % at these budgets, because
+   per-task variance `p(1-p)` simply does not vary enough across tasks in the 0.3–0.95 range.
+   Any claim of a large width reduction from "smart" allocation should be treated as noise.
+2. **Allocation does buy verdicts.** At the tight budget it improves the share of runs that
+   reach the correct "A is better / B is better" decision from 0.677 to 0.807 (+13 points),
+   at the cost of coverage (0.873 instead of the nominal 0.95), because allocating on pilot
+   outcomes biases those tasks' estimates towards 0.5.
+
+So the policy here is reported as a **ranking tool with a documented coverage cost**, not as
+a variance-reduction trick. When the report quotes a confidence interval, it comes from the
+uniform arm; when it says "model A beats model B", the adaptive arm is allowed to have spent
+the budget on that decision. Both arms use an identical episode budget.
 
 ## Design decisions
 
@@ -140,12 +169,15 @@ docs/          protocol notes and experiment reports
 | Component | State |
 |---|---|
 | Repo scaffold, protocol docs | done |
-| Task set (20 tasks, 3 domains) | in progress |
-| Fault injector + replay | in progress |
-| State checker, metrics | planned |
-| Paired bootstrap, ranking test | planned |
-| Adaptive sampler + simulation study | planned |
-| Report generation | planned |
+| Task set: 20 tasks across retail / airline / support | done |
+| Tools, JSON-Schema validation, state-based checks | done |
+| Four-class fault injector, seeded and replayable | done |
+| Agent loop, retry policies, trace records | done |
+| Episode metrics: retention, recovery, cost, redundancy | done |
+| Paired bootstrap, pass@k / pass^k, ranking stability | done |
+| Allocation policy + oracle-bounded simulation study | done |
+| End-to-end run report (tables, plots, trace replay) | in progress |
+| Real-model sweep on 2 GPUs | planned |
 
 ## Relation to prior work
 
