@@ -1,0 +1,23 @@
+# upstream references (fetched at pinned commits, see THIRD_PARTY.md)
+third_party/
+
+# data and run artifacts
+data/
+experiments/
+runs/
+*.jsonl
+!tests/fixtures/*.jsonl
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# editor / os
+.DS_Store
+.idea/
+.vscode/
