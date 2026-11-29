@@ -55,12 +55,22 @@ def test_make_injector_parses_conditions(condition):
 
 
 def test_injection_is_deterministic_for_a_seed():
-    def sequence(seed: int) -> list[str | None]:
-        inj = FaultInjector(classes=tuple(FaultClass), rate=0.5, seed=seed, task_id="retail-refund-damaged", trial=3)
+    def sequence(seed: int, trial: int = 3) -> list[str | None]:
+        inj = FaultInjector(classes=tuple(FaultClass), rate=0.5, seed=seed, task_id="retail-refund-damaged", trial=trial)
         return [None if (s := inj.decide("get_order", i)) is None else s.describe() for i in range(30)]
 
     assert sequence(7) == sequence(7)
     assert sequence(7) != sequence(8)
+
+
+def test_different_trials_of_one_task_get_different_fault_sequences():
+    """Regression: slicing the seed string's prefix made every trial replay the same faults."""
+    def sequence(trial: int) -> list[str | None]:
+        inj = FaultInjector(classes=tuple(FaultClass), rate=0.5, seed=7, task_id="retail-refund-damaged", trial=trial)
+        return [None if (s := inj.decide("get_order", i)) is None else s.describe() for i in range(40)]
+
+    assert sequence(0) != sequence(1)
+    assert sequence(1) != sequence(2)
 
 
 def test_transport_fault_raises_before_execution_and_leaves_state_alone():

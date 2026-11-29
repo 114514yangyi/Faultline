@@ -176,7 +176,8 @@ docs/          protocol notes and experiment reports
 | Episode metrics: retention, recovery, cost, redundancy | done |
 | Paired bootstrap, pass@k / pass^k, ranking stability | done |
 | Allocation policy + oracle-bounded simulation study | done |
-| End-to-end run report (tables, plots, trace replay) | in progress |
+| Report generation: tables, figures, CSV, trace replay | done |
+| Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
 | Real-model sweep on 2 GPUs | planned |
 
 ## Relation to prior work

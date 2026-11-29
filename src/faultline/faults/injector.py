@@ -50,9 +50,16 @@ _STATUS_ROTATION = {
 
 
 def derive_seed(seed: int, task_id: str, trial: int) -> int:
-    """Stable across processes, unlike hash()."""
+    """Stable across processes, and distinct for every (task, trial) pair.
+
+    Slicing the seed string's first bytes would collide whenever two trials share a prefix —
+    `f"7:retail-refund-damaged:0"` and `...:1"` do — which silently makes every trial replay
+    the same fault sequence and corrupts pass^k. Hash the whole string instead.
+    """
+    import hashlib
+
     text = f"{seed}:{task_id}:{trial}"
-    return int.from_bytes(text.encode("utf-8")[:8].ljust(8, b"\0"), "big")
+    return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
 
 
 def _camel(name: str) -> str:
