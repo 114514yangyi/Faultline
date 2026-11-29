@@ -145,8 +145,11 @@ so a fault can make the task harder but cannot make it unsolvable or accidentall
 # environment
 bash scripts/setup_env.sh
 
-# smoke test: 5 tasks, one model, clean
-python -m faultline run --config configs/smoke.yaml
+# smoke sweep against any OpenAI-compatible endpoint (vLLM, Ollama, hosted API)
+python -m faultline.sweep --config configs/smoke.yaml
+
+# the report is written next to the episodes
+python -m faultline.reporting.report --run experiments/smoke_sweep --out experiments/smoke_sweep/report
 ```
 
 ## Repository layout
