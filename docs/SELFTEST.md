@@ -8,9 +8,8 @@
 Regenerate:
 
 ```bash
-PYTHONPATH=src python scripts/demo_sweep.py
-PYTHONPATH=src python -m faultline.reporting.report \
-  --run experiments/demo_sweep --out experiments/demo_sweep/report
+uv sync --locked
+uv run --locked python scripts/demo_sweep.py
 ```
 
 ## Setup

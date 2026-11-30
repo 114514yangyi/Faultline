@@ -141,16 +141,28 @@ so a fault can make the task harder but cannot make it unsolvable or accidentall
 
 ## Quickstart
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run the scripted
+self-test. These commands work in PowerShell and Bash and only require a CPU.
+
 ```bash
-# environment
-bash scripts/setup_env.sh
-
-# smoke sweep against any OpenAI-compatible endpoint (vLLM, Ollama, hosted API)
-python -m faultline.sweep --config configs/smoke.yaml
-
-# the report is written next to the episodes
-python -m faultline.reporting.report --run experiments/smoke_sweep --out experiments/smoke_sweep/report
+uv sync --locked --extra dev
+uv run --locked python scripts/demo_sweep.py
+uv run --locked --extra dev python -m pytest -q
 ```
+
+`uv sync` installs the evaluation environment from `uv.lock`. The `[dev]` extra adds pytest.
+The self-test writes `experiments/demo_sweep/report/REPORT.md`.
+
+For a real-model smoke test, set `model`, `base_url` and `api_key_env` in
+[`configs/smoke.yaml`](configs/smoke.yaml) for an OpenAI-compatible endpoint with tool calling.
+The evaluator connects over HTTP. For local inference, run vLLM, Ollama, or another compatible
+server separately and manage any PyTorch and CUDA dependencies in the serving environment.
+
+```bash
+uv run --locked python -m faultline.sweep --config configs/smoke.yaml
+```
+
+The smoke config writes its report to `experiments/smoke_sweep/report/REPORT.md`.
 
 ## Repository layout
 
