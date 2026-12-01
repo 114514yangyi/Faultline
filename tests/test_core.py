@@ -22,6 +22,13 @@ def test_every_task_only_uses_registered_tools():
         assert len(set(task.tool_names)) == len(task.tool_names), task.id
 
 
+def test_every_task_offers_the_tools_its_outcome_depends_on():
+    """A critical tool missing from the tool list makes the task impossible, not hard."""
+    for task in ALL_TASKS:
+        missing = [name for name in task.critical_tools if name not in task.tool_names]
+        assert not missing, f"{task.id} depends on {missing} but does not offer them"
+
+
 def test_checks_run_without_error_and_read_only_tasks_pass_when_idle():
     for task in ALL_TASKS:
         state = dict(task.initial_state)

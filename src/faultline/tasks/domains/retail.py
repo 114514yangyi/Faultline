@@ -354,7 +354,8 @@ _AGENT = (
     "the action they asked for: perform it with the tools instead of asking for confirmation."
 )
 
-_TOOLS_RW = ("get_order", "search_orders", "get_customer", "create_refund", "get_inventory", "get_refunds")
+_TOOLS_RW = ("get_order", "search_orders", "get_customer", "create_refund", "get_inventory",
+             "get_refunds", "cancel_order", "update_shipping_address", "create_return_label")
 _TOOLS_RO = ("get_order", "search_orders", "get_customer", "get_inventory", "update_shipping_address")
 
 

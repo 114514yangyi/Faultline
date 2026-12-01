@@ -41,6 +41,7 @@ class OpenAIChatClient:
         max_tokens: int = 1024,
         timeout: float = 120.0,
         seed: int | None = 0,
+        max_retries: int = 3,
     ) -> None:
         from openai import OpenAI
 
@@ -48,6 +49,7 @@ class OpenAIChatClient:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.seed = seed
+        self.max_retries = max_retries
         self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Completion:
@@ -63,9 +65,21 @@ class OpenAIChatClient:
             kwargs["tool_choice"] = "auto"
         if self.seed is not None:
             kwargs["seed"] = self.seed
-        resp = self._client.chat.completions.create(**kwargs)
+        resp = None
+        last_error: Exception | None = None
+        for attempt in range(self.max_retries):
+            try:
+                resp = self._client.chat.completions.create(**kwargs)
+                if resp is None or not getattr(resp, "choices", None):
+                    raise RuntimeError("provider returned an empty response")
+                break
+            except Exception as exc:  # transient provider failures must not lose an episode
+                last_error = exc
+                if attempt == self.max_retries - 1:
+                    raise
+                time.sleep(min(2 ** attempt, 8))
         latency = (time.perf_counter() - started) * 1000.0
-        choice = resp.choices[0].message
+        choice = resp.choices[0].message  # type: ignore[union-attr]
         message: dict[str, Any] = {"role": "assistant", "content": choice.content or ""}
         if getattr(choice, "tool_calls", None):
             message["tool_calls"] = [
