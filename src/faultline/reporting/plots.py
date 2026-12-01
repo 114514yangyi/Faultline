@@ -18,12 +18,22 @@ import numpy as np  # noqa: E402
 _COND = re.compile(r"^(?P<cls>[a-z]+):(?P<rate>[0-9.]+)$")
 
 
+def _model_keys(rows: list[dict]) -> tuple[list[tuple[str, str]], list[str]]:
+    keys = sorted({(r["model"], str(r.get("retry", "none"))) for r in rows})
+    if len({retry for _, retry in keys}) > 1:
+        labels = [f"{model}·{retry}" for model, retry in keys]
+    else:
+        labels = [model for model, _ in keys]
+    return keys, labels
+
+
 def _pivot(rows: list[dict]) -> tuple[list[str], list[str], np.ndarray]:
-    models = sorted({r["model"] for r in rows})
+    keys, models = _model_keys(rows)
+    key_index = {key: i for i, key in enumerate(keys)}
     conditions = sorted({r["condition"] for r in rows}, key=lambda c: (c != "clean", c))
-    matrix = np.full((len(models), len(conditions)), np.nan)
+    matrix = np.full((len(keys), len(conditions)), np.nan)
     for row in rows:
-        i = models.index(row["model"])
+        i = key_index[(row["model"], str(row.get("retry", "none")))]
         j = conditions.index(row["condition"])
         matrix[i, j] = row["success"]
     return models, conditions, matrix
@@ -54,8 +64,10 @@ def fault_heatmap(rows: list[dict], path: Path, title: str = "Task success by mo
 
 def recovery_cost_pareto(rows: list[dict], path: Path, title: str = "Recovery vs cost") -> Path | None:
     """x = tokens relative to the same model's clean run, y = fault recovery rate."""
+    keys, labels = _model_keys(rows)
+    key_index = {key: i for i, key in enumerate(keys)}
     clean = {
-        r["model"]: r["avg_tokens"]
+        (r["model"], str(r.get("retry", "none"))): r["avg_tokens"]
         for r in rows
         if r["condition"] == "clean" and r["avg_tokens"] > 0
     }
@@ -63,7 +75,7 @@ def recovery_cost_pareto(rows: list[dict], path: Path, title: str = "Recovery vs
         r for r in rows
         if r["condition"] != "clean"
         and r["recovery"] == r["recovery"]
-        and r["model"] in clean
+        and (r["model"], str(r.get("retry", "none"))) in clean
         and r["avg_tokens"] > 0
     ]
     if not points:
@@ -74,11 +86,11 @@ def recovery_cost_pareto(rows: list[dict], path: Path, title: str = "Recovery vs
     cmap = plt.get_cmap("tab10")
     for idx, condition in enumerate(conditions):
         subset = [r for r in points if r["condition"] == condition]
-        xs = [(r["avg_tokens"] / clean.get(r["model"], r["avg_tokens"])) for r in subset]
+        xs = [(r["avg_tokens"] / clean[(r["model"], str(r.get("retry", "none")))]) for r in subset]
         ys = [r["recovery"] for r in subset]
         ax.scatter(xs, ys, s=70, label=condition, color=cmap(idx % 10), alpha=0.85)
         for r, x, y in zip(subset, xs, ys):
-            ax.annotate(r["model"], (x, y), fontsize=7, xytext=(4, 4), textcoords="offset points")
+            ax.annotate(labels[key_index[(r["model"], str(r.get("retry", "none")))]], (x, y), fontsize=7, xytext=(4, 4), textcoords="offset points")
     ax.axvline(1.0, color="grey", linestyle="--", linewidth=0.8)
     ax.set_xlabel("token cost relative to the same model's clean run")
     ax.set_ylabel("fault recovery rate")
@@ -93,22 +105,24 @@ def recovery_cost_pareto(rows: list[dict], path: Path, title: str = "Recovery vs
 
 def robustness_curve(rows: list[dict], path: Path, title: str = "Success vs fault rate") -> Path | None:
     """One line per model, one panel per fault class, x = injection rate."""
+    keys, labels = _model_keys(rows)
     parsed = []
     for row in rows:
         match = _COND.match(str(row["condition"]))
         if match:
-            parsed.append((row["model"], match.group("cls"), float(match.group("rate")), row["success"]))
+            key = (row["model"], str(row.get("retry", "none")))
+            if key in keys:
+                parsed.append((key, match.group("cls"), float(match.group("rate")), row["success"]))
     classes = sorted({p[1] for p in parsed})
     if not classes:
         return None
 
     fig, axes = plt.subplots(1, len(classes), figsize=(3.6 * len(classes), 3.0), sharey=True, squeeze=False)
-    models = sorted({p[0] for p in parsed})
     for ax, cls in zip(axes[0], classes):
-        for model in models:
-            series = sorted((rate, value) for m, c, rate, value in parsed if m == model and c == cls)
+        for key, label in zip(keys, labels):
+            series = sorted((rate, value) for k, c, rate, value in parsed if k == key and c == cls)
             if series:
-                ax.plot([s[0] for s in series], [s[1] for s in series], marker="o", label=model)
+                ax.plot([s[0] for s in series], [s[1] for s in series], marker="o", label=label)
         ax.set_title(cls, fontsize=10)
         ax.set_xlabel("injection rate")
         ax.set_ylim(0, 1.02)

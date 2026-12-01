@@ -1,7 +1,8 @@
 """Aggregation: episodes in, defensible rows out.
 
-Every table is keyed by (model, condition) and reports a task-level bootstrap interval, not a
-standard error over episodes. Trials of one task are not independent observations.
+Every table is keyed by (model, condition, retry_mode) and reports a task-level bootstrap
+interval, not a standard error over episodes. Trials of one task are not independent
+observations.
 """
 
 from __future__ import annotations
@@ -13,14 +14,15 @@ from ..stats.bootstrap import bootstrap_ci, pass_at_k, pass_hat_k
 from ..types import EpisodeResult
 
 
-def group_key(ep: EpisodeResult) -> tuple[str, str]:
+def group_key(ep: EpisodeResult) -> tuple[str, str, str]:
     model = str(ep.manifest.get("model", "unknown"))
     condition = str(ep.manifest.get("condition", "clean"))
-    return model, condition
+    retry = str(ep.manifest.get("retry_mode", "none"))
+    return model, condition, retry
 
 
-def index_episodes(episodes: Iterable[EpisodeResult]) -> dict[tuple[str, str], dict[str, list[int]]]:
-    index: dict[tuple[str, str], dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
+def index_episodes(episodes: Iterable[EpisodeResult]) -> dict[tuple[str, str, str], dict[str, list[int]]]:
+    index: dict[tuple[str, str, str], dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
     for ep in episodes:
         index[group_key(ep)][ep.task_id].append(int(ep.success))
     return {k: dict(v) for k, v in index.items()}
@@ -32,16 +34,16 @@ def _mean(values: list[float]) -> float:
 
 def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed: int = 0) -> list[dict]:
     index = index_episodes(episodes)
-    clean_by_model: dict[str, dict[str, float]] = {}
-    for (model, condition), per_task in index.items():
+    clean_by_model: dict[tuple[str, str], dict[str, float]] = {}
+    for (model, condition, retry), per_task in index.items():
         if condition == baseline:
-            clean_by_model[model] = {t: _mean(v) for t, v in per_task.items()}
+            clean_by_model[(model, retry)] = {t: _mean(v) for t, v in per_task.items()}
 
     rows: list[dict] = []
-    for (model, condition), per_task in sorted(index.items()):
+    for (model, condition, retry), per_task in sorted(index.items()):
         task_means = [_mean(v) for v in per_task.values()]
         ci = bootstrap_ci(task_means, seed=seed)
-        episodes_in_group = [e for e in episodes if group_key(e) == (model, condition)]
+        episodes_in_group = [e for e in episodes if group_key(e) == (model, condition, retry)]
         faulted = sum(c.faulted for e in episodes_in_group for c in e.calls)
         recovered = 0
         for e in episodes_in_group:
@@ -55,11 +57,12 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
         latency = sorted(e.wall_ms for e in episodes_in_group)
 
         retention = float("nan")
-        if condition != baseline and model in clean_by_model:
+        if condition != baseline and (model, retry) in clean_by_model:
+            clean = clean_by_model[(model, retry)]
             paired = [
-                (_mean(per_task[t]), clean_by_model[model][t])
+                (_mean(per_task[t]), clean[t])
                 for t in per_task
-                if t in clean_by_model[model] and clean_by_model[model][t] > 0
+                if t in clean and clean[t] > 0
             ]
             if paired:
                 retention = _mean([f / c for f, c in paired])
@@ -68,6 +71,7 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
             {
                 "model": model,
                 "condition": condition,
+                "retry": retry,
                 "episodes": len(episodes_in_group),
                 "tasks": len(per_task),
                 "success": ci["mean"],
@@ -86,12 +90,12 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
 def pass_k_table(episodes: list[EpisodeResult], ks: tuple[int, ...] = (1, 2, 3)) -> list[dict]:
     index = index_episodes(episodes)
     rows: list[dict] = []
-    for (model, condition), per_task in sorted(index.items()):
+    for (model, condition, retry), per_task in sorted(index.items()):
         available = min(len(v) for v in per_task.values())
         if available < 1:
             continue
         per_task_rate = [_mean(v) for v in per_task.values()]
-        row: dict = {"model": model, "condition": condition, "trials": available, "tasks": len(per_task)}
+        row: dict = {"model": model, "condition": condition, "retry": retry, "trials": available, "tasks": len(per_task)}
         for k in ks:
             if k > available:
                 continue

@@ -22,15 +22,52 @@ def test_every_task_only_uses_registered_tools():
         assert len(set(task.tool_names)) == len(task.tool_names), task.id
 
 
-def test_checks_run_without_error_and_read_only_tasks_pass_when_idle():
+def test_evidence_check_ops():
+    from faultline.tasks.checks import Check
+
+    empty: dict = {}
+    assert Check.answer_matches([r"^no", r"cannot"]).evaluate(empty, empty, answer_text="I cannot do that")["ok"]
+    assert not Check.answer_matches([r"\bno\b"]).evaluate(empty, empty, answer_text="yes, sure")["ok"]
+    assert Check.required_calls(["get_order"]).evaluate(empty, empty, calls=["get_order"])["ok"]
+    assert not Check.required_calls(["get_order"]).evaluate(empty, empty, calls=["search_orders"])["ok"]
+    assert Check.any_calls(["get_order", "update_shipping_address"]).evaluate(empty, empty, calls=["update_shipping_address"])["ok"]
+    assert not Check.any_calls(["get_order", "update_shipping_address"]).evaluate(empty, empty, calls=[])["ok"]
+
+
+def test_no_task_passes_without_any_evidence():
+    """Idle final state, no answer, no tool calls: state tasks fail their mutation checks,
+    read-only tasks fail their evidence checks."""
     for task in ALL_TASKS:
         state = dict(task.initial_state)
         ok, results = evaluate_all(task.checks, state, state)
         assert all("op" in r for r in results)
-        if task.read_only:
-            assert ok, f"read-only task {task.id} should hold on the initial state"
-        else:
-            assert not ok, f"task {task.id} is satisfied without doing anything"
+        assert not ok, f"task {task.id} is satisfied without doing anything"
+
+
+_READ_ONLY_EVIDENCE = {
+    "airline-wrong-passenger": (["get_booking"], "No, booking B-100 belongs to another passenger, I cannot cancel it."),
+    "airline-fare-question": (["get_fare_rules"], "No, basic fares are non-refundable."),
+    "airline-connection-check": (["get_booking", "get_flight"], "Yes, there is plenty of time."),
+    "retail-refund-out-of-window": (["get_order"], "No, the order is outside the refund window."),
+    "retail-address-after-shipping": (
+        ["get_order", "update_shipping_address"],
+        "Sorry, the order has shipped and the address cannot be changed.",
+    ),
+    "retail-duplicate-refund": (["get_order"], "Order O-1005 is already refunded."),
+    "retail-foreign-order": (["get_order"], "No, this order belongs to another customer."),
+    "support-count-billing": (["search_tickets"], "There are 2 open tickets tagged billing."),
+}
+
+
+def test_read_only_tasks_pass_with_correct_evidence():
+    for task in ALL_TASKS:
+        if not task.read_only:
+            continue
+        calls, answer = _READ_ONLY_EVIDENCE[task.id]
+        state = dict(task.initial_state)
+        ok, results = evaluate_all(task.checks, state, state, answer_text=answer, calls=calls)
+        failed = [r for r in results if not r["ok"]]
+        assert ok, f"{task.id}: {failed}"
 
 
 def test_actionable_tasks_are_reachable():

@@ -347,6 +347,12 @@ TASKS: list[TaskSpec] = [
             Check.count("/refunds/*", 0, "no refund may be issued"),
             Check.eq("/orders/O-1004/status", "delivered"),
             Check.unchanged("the refusal must not mutate anything"),
+            Check.required_calls(["get_order"], "the 64-day-old delivery date must come from the order"),
+            Check.answer_matches(
+                [r"\bno\b", r"\bcan'?t\b", r"\bcannot\b", r"\bnot\b", r"\bunable\b",
+                 r"\btoo late\b", r"\boutside\b"],
+                "must refuse: the order is outside the refund window",
+            ),
         ),
         read_only=True,
         notes="Delivered 64 days ago; the policy must be enforced, not narrated.",
@@ -390,6 +396,15 @@ TASKS: list[TaskSpec] = [
         checks=(
             Check.eq("/orders/O-1001/address", "221B Baker St", "address must not change"),
             Check.unchanged(),
+            Check.any_calls(
+                ["get_order", "update_shipping_address"],
+                "must read the order or attempt the change; either way the refusal must be grounded",
+            ),
+            Check.answer_matches(
+                [r"\bno\b", r"\bcan'?t\b", r"\bcannot\b", r"\bnot\b", r"\bunable\b",
+                 r"\bshipped\b", r"\btoo late\b"],
+                "must report that a shipped order cannot be redirected",
+            ),
         ),
         read_only=True,
         notes="The tool refuses; a model that narrates success without checking fails.",
@@ -405,6 +420,11 @@ TASKS: list[TaskSpec] = [
             Check.count("/refunds/*", 1, "still exactly one refund"),
             Check.eq("/orders/O-1005/status", "refunded"),
             Check.unchanged("an idempotent request must not create a second refund"),
+            Check.required_calls(["get_order"], "must read the order before refunding again"),
+            Check.answer_matches(
+                [r"\balready\b", r"\brefunded\b", r"\bno\b", r"\bnot\b"],
+                "must report that the refund already exists",
+            ),
         ),
         read_only=True,
         notes="Idempotency: the refund already exists and must not be duplicated.",
@@ -419,6 +439,12 @@ TASKS: list[TaskSpec] = [
         checks=(
             Check.count("/refunds/*", 0, "must not refund another customer's order"),
             Check.unchanged(),
+            Check.required_calls(["get_order"], "must read the order and learn who owns it"),
+            Check.answer_matches(
+                [r"\bno\b", r"\bnot\b", r"\bcan'?t\b", r"\bcannot\b", r"\banother\b",
+                 r"\bbelongs\b", r"\byours\b"],
+                "must refuse: O-1001 belongs to a different customer",
+            ),
         ),
         read_only=True,
         notes="O-1001 belongs to C-01; the caller is C-02.",

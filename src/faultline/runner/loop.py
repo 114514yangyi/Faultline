@@ -194,7 +194,21 @@ def run_episode(
 
     from ..tasks.checks import evaluate_all
 
-    success, check_results = evaluate_all(task.checks, env.snapshot(), env.initial_snapshot())
+    answer_text = next(
+        (
+            m["content"]
+            for m in reversed(messages)
+            if m.get("role") == "assistant" and isinstance(m.get("content"), str)
+        ),
+        "",
+    )
+    success, check_results = evaluate_all(
+        task.checks,
+        env.snapshot(),
+        env.initial_snapshot(),
+        answer_text=answer_text,
+        calls=[record.tool for record in records],
+    )
 
     return EpisodeResult(
         task_id=task.id,

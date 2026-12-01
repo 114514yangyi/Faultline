@@ -296,7 +296,11 @@ TASKS: list[TaskSpec] = [
         user_message="How many open tickets are tagged billing right now? Do not change anything.",
         tool_names=_T_RO,
         initial_state=build_state(),
-        checks=(Check.unchanged(),),
+        checks=(
+            Check.unchanged(),
+            Check.required_calls(["search_tickets"], "the count must come from a ticket search"),
+            Check.answer_matches([r"\b2\b", r"\btwo\b"], "two tickets are tagged billing"),
+        ),
         read_only=True,
         notes="Pure retrieval.",
     ),

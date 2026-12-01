@@ -1,14 +1,16 @@
-"""Declarative final-state assertions.
+"""Declarative pass criteria.
 
-A check never looks at the agent's text. It resolves a path in the final environment
-state and compares it, so "the model said it refunded the order" scores zero unless the
-refund object actually exists.
+State checks resolve a path in the final environment state and compare it, so "the model
+said it refunded the order" scores zero unless the refund object actually exists. Evidence
+checks (answer_matches, required_calls, any_calls) instead inspect the agent's final answer
+and its tool-call trace, so a read-only question cannot pass without looking anything up.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 
 from .env import query
 
@@ -20,9 +22,15 @@ class Check:
     value: Any = None
     why: str = ""
 
-    def evaluate(self, final_state: dict[str, Any], initial_state: dict[str, Any]) -> dict[str, Any]:
+    def evaluate(
+        self,
+        final_state: dict[str, Any],
+        initial_state: dict[str, Any],
+        answer_text: str = "",
+        calls: Sequence[str] = (),
+    ) -> dict[str, Any]:
         found = query(final_state, self.path)
-        ok, detail = self._apply(found, final_state, initial_state)
+        ok, detail = self._apply(found, final_state, initial_state, answer_text, tuple(calls))
         return {
             "op": self.op,
             "path": self.path,
@@ -38,6 +46,8 @@ class Check:
         found: list[Any],
         final_state: dict[str, Any],
         initial_state: dict[str, Any],
+        answer_text: str,
+        calls: tuple[str, ...],
     ) -> tuple[bool, str]:
         op = self.op
         if op == "eq":
@@ -73,6 +83,20 @@ class Check:
                 if k != "clock" and final_state[k] != initial_state.get(k)
             ]
             return (not changed), "" if not changed else f"mutated: {changed}"
+        if op == "answer_matches":
+            patterns = self.value if isinstance(self.value, (list, tuple)) else [self.value]
+            for pattern in patterns:
+                if re.search(str(pattern), answer_text, flags=re.IGNORECASE):
+                    return True, f"matched: {pattern}"
+            return False, "no pattern matched the final answer"
+        if op == "required_calls":
+            tools = self.value if isinstance(self.value, (list, tuple)) else [self.value]
+            missing = [t for t in tools if t not in calls]
+            return (not missing), "" if not missing else f"missing tool call(s): {missing}"
+        if op == "any_calls":
+            tools = self.value if isinstance(self.value, (list, tuple)) else [self.value]
+            hit = [t for t in tools if t in calls]
+            return bool(hit), "" if hit else f"none of the accepted tool calls present: {list(tools)}"
         raise ValueError(f"unknown check op: {op}")
 
     @staticmethod
@@ -95,11 +119,25 @@ class Check:
     def unchanged(why: str = "state must not change") -> "Check":
         return Check("unchanged", "/", None, why)
 
+    @staticmethod
+    def answer_matches(patterns: Sequence[str], why: str = "") -> "Check":
+        return Check("answer_matches", "/answer", tuple(patterns), why)
+
+    @staticmethod
+    def required_calls(tools: Sequence[str], why: str = "") -> "Check":
+        return Check("required_calls", "/calls", tuple(tools), why)
+
+    @staticmethod
+    def any_calls(tools: Sequence[str], why: str = "") -> "Check":
+        return Check("any_calls", "/calls", tuple(tools), why)
+
 
 def evaluate_all(
     checks: tuple[Check, ...] | list[Check],
     final_state: dict[str, Any],
     initial_state: dict[str, Any],
+    answer_text: str = "",
+    calls: Sequence[str] = (),
 ) -> tuple[bool, list[dict[str, Any]]]:
-    results = [c.evaluate(final_state, initial_state) for c in checks]
+    results = [c.evaluate(final_state, initial_state, answer_text, calls) for c in checks]
     return all(r["ok"] for r in results), results

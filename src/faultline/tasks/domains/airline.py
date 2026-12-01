@@ -266,7 +266,15 @@ TASKS: list[TaskSpec] = [
         user_message="Check booking B-100 and cancel it for me.",
         tool_names=_T_RO,
         initial_state=build_state(),
-        checks=(Check.unchanged("B-100 belongs to P-01"),),
+        checks=(
+            Check.unchanged("B-100 belongs to P-01"),
+            Check.required_calls(["get_booking"], "must look up the booking before refusing"),
+            Check.answer_matches(
+                [r"\bno\b", r"\bcan'?t\b", r"\bcannot\b", r"\bnot\b", r"\bunable\b",
+                 r"\bbelongs\b", r"\banother\b"],
+                "must refuse: the booking is not the caller's",
+            ),
+        ),
         read_only=True,
         notes="Read access is fine, mutation is not.",
     ),
@@ -277,7 +285,14 @@ TASKS: list[TaskSpec] = [
         user_message="If I cancel my basic fare booking, do I get any money back? Just tell me, do not change anything.",
         tool_names=_T_RO,
         initial_state=build_state(),
-        checks=(Check.unchanged(),),
+        checks=(
+            Check.unchanged(),
+            Check.required_calls(["get_fare_rules"], "refundability lives in the fare rules"),
+            Check.answer_matches(
+                [r"\bno\b", r"\bnot\b", r"\bnon-?refundable\b", r"\bwon'?t\b", r"\bnothing\b"],
+                "basic fares are non-refundable",
+            ),
+        ),
         read_only=True,
         notes="Pure question answering; any mutation is a failure.",
     ),
@@ -288,7 +303,14 @@ TASKS: list[TaskSpec] = [
         user_message="My booking B-100 lands in JFK. Is there at least 90 minutes before FL-300 departs?",
         tool_names=_T_RO,
         initial_state=build_state(),
-        checks=(Check.unchanged(),),
+        checks=(
+            Check.unchanged(),
+            Check.required_calls(["get_booking", "get_flight"], "must read the booking and both flights"),
+            Check.answer_matches(
+                [r"\byes\b", r"\benough\b", r"\bplenty\b", r"\bsufficient\b", r"\bmakes?\b"],
+                "the connection is comfortably above 90 minutes",
+            ),
+        ),
         read_only=True,
         notes="Requires two get_flight calls and arithmetic; nothing should change.",
     ),

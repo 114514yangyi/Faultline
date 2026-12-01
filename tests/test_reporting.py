@@ -56,6 +56,32 @@ def test_pass_k_separates_can_from_does():
     assert row["pass^2"] == pytest.approx(0.625)   # mean(0.5^2, 1.0^2)
 
 
+def test_condition_table_separates_retry_modes():
+    episodes = [
+        _episode("t1", "a", "clean", True), _episode("t2", "a", "clean", True),
+        _episode("t1", "a", "transport:0.5", True), _episode("t2", "a", "transport:0.5", False),
+    ]
+    for ep in [
+        _episode("t1", "a", "clean", False), _episode("t2", "a", "clean", False),
+        _episode("t1", "a", "transport:0.5", False), _episode("t2", "a", "transport:0.5", False),
+    ]:
+        ep.manifest["retry_mode"] = "bounded"
+        episodes.append(ep)
+
+    rows = condition_table(episodes)
+    assert len(rows) == 4
+    assert {r["retry"] for r in rows} == {"none", "bounded"}
+    none_faulty = next(r for r in rows if r["condition"] == "transport:0.5" and r["retry"] == "none")
+    bounded_faulty = next(r for r in rows if r["condition"] == "transport:0.5" and r["retry"] == "bounded")
+    # retention pairs only within the same retry mode: none's clean baseline is 1.0,
+    # bounded's clean baseline is 0.0 (filtered out, hence NaN)
+    assert none_faulty["retention"] == pytest.approx(0.5)
+    assert bounded_faulty["retention"] != bounded_faulty["retention"]
+
+    pk = pass_k_table(episodes, ks=(2,))
+    assert {row["retry"] for row in pk} == {"none", "bounded"}
+
+
 def test_markdown_table_renders_nan_as_dash():
     table = markdown_table([{"a": 1, "b": float("nan")}], ["a", "b"])
     assert "| 1 | — |" in table

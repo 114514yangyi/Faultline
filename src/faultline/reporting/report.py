@@ -22,8 +22,8 @@ from .replay import render_trace
 from .runner_metrics import episode_rows
 from .tables import condition_table, failure_cases, markdown_table, pass_k_table
 
-MAIN_COLUMNS = ["model", "condition", "episodes", "tasks", "success", "ci_low", "ci_high", "retention", "recovery", "avg_tokens", "p95_ms"]
-PASS_K_COLUMNS = ["model", "condition", "tasks", "trials", "pass@1", "pass^1", "pass@2", "pass^2", "pass@3", "pass^3"]
+MAIN_COLUMNS = ["model", "condition", "retry", "episodes", "tasks", "success", "ci_low", "ci_high", "retention", "recovery", "avg_tokens", "p95_ms"]
+PASS_K_COLUMNS = ["model", "condition", "retry", "tasks", "trials", "pass@1", "pass^1", "pass@2", "pass^2", "pass@3", "pass^3"]
 
 
 def _manifests(episodes: Iterable[EpisodeResult]) -> list[dict]:
@@ -85,7 +85,7 @@ def build_report(
         "",
         "Success is the mean over tasks; the interval is a task-level bootstrap (trials of one "
         "task are not independent). Retention divides the faulty success rate by the same "
-        "model's clean rate on the same tasks.",
+        "model and retry policy's clean rate on the same tasks.",
         "",
         markdown_table(main_rows, MAIN_COLUMNS),
         "",

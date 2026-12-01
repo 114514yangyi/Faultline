@@ -60,7 +60,9 @@ Task specs ──► Agent runner ──► Tool wrapper ──► Fault injecto
    according to a pre-registered, seeded plan.
 4. The hidden environment is mutated only by *successful* tool executions, so injected
    faults do not change the ground truth.
-5. The checker compares the final environment state with the target state.
+5. The checker compares the final environment state with the target state; read-only tasks
+   are additionally graded on the final answer and on required tool-call evidence, so a
+   question cannot pass without looking anything up.
 6. Trials are aggregated into metrics with confidence intervals.
 
 ## Fault taxonomy
