@@ -22,7 +22,7 @@ from .replay import render_trace
 from .runner_metrics import episode_rows
 from .tables import condition_table, failure_cases, kind_table, markdown_table, pass_k_table
 
-MAIN_COLUMNS = ["model", "condition", "episodes", "tasks", "success", "ci_low", "ci_high", "retention", "eff", "recovery", "avg_tokens", "p95_ms"]
+MAIN_COLUMNS = ["model", "condition", "episodes", "tasks", "success", "ci_low", "ci_high", "retention", "eff", "recovery", "declared", "avg_tokens", "p95_ms"]
 KIND_COLUMNS = ["model", "condition", "kind", "tasks", "success", "ci_low", "ci_high"]
 PASS_K_COLUMNS = ["model", "condition", "tasks", "trials", "pass@1", "pass^1", "pass@2", "pass^2", "pass@3", "pass^3"]
 
@@ -89,7 +89,9 @@ def build_report(
         "task are not independent). Retention divides the faulty success rate by the same "
         "model's clean rate on the same tasks. `eff` is the share of injection attempts that "
         "actually changed what the model saw; recovery and retention only make sense on "
-        "delivered faults.",
+        "delivered faults. `declared` counts failures where the agent announced or claimed an action "
+        "while the environment was never touched — the failure mode state-based scoring exists "
+        "to catch.",
         "",
         markdown_table(main_rows, MAIN_COLUMNS),
         "",

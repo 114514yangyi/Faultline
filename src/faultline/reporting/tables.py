@@ -10,6 +10,7 @@ from collections import defaultdict
 from typing import Iterable
 
 from ..stats.bootstrap import bootstrap_ci, pass_at_k, pass_hat_k
+from ..runner.scoring import declared_without_action
 from ..types import EpisodeResult
 
 
@@ -75,6 +76,7 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
             if paired:
                 retention = _mean([f / c for f, c in paired])
 
+        declared = sum(declared_without_action(e) for e in episodes_in_group)
         rows.append(
             {
                 "model": model,
@@ -89,6 +91,7 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
                 "delivered": delivered,
                 "eff": (delivered / attempted) if attempted else float("nan"),
                 "recovery": (recovered / delivered) if delivered else float("nan"),
+                "declared": declared,
                 "avg_tokens": _mean([float(t) for t in tokens]),
                 "p95_ms": latency[min(len(latency) - 1, int(len(latency) * 0.95))] if latency else float("nan"),
             }

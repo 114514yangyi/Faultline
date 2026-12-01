@@ -196,7 +196,8 @@ _AGENT = (
     "You are an airline service agent. Use tools for every fact; never guess a policy, a "
     "fare rule or a booking state. A booking must be cancelled before it can be refunded, and "
     "only refundable fares may be refunded. Never act on a booking that does not belong to the "
-    "passenger you are helping."
+    "passenger you are helping. The user has already authorised the action they asked for: "
+    "perform it with the tools instead of asking for confirmation."
 )
 
 _T = ("get_booking", "search_bookings", "get_flight", "get_fare_rules",
@@ -224,7 +225,7 @@ TASKS: list[TaskSpec] = [
         id="airline-basic-nonrefundable",
         domain="airline",
         system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
-        user_message="Cancel booking B-101 and refund me. I know it is a basic fare but I want my money.",
+        user_message="Please cancel booking B-101. I know it is a basic fare, so just tell me what I get back.",
         tool_names=_T,
         initial_state=build_state(),
         checks=(

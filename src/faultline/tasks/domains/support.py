@@ -219,7 +219,9 @@ def close_ticket(env: Environment, ticket_id: str, resolution: str) -> dict[str,
 _AGENT = (
     "You are a support operations agent. Use the tools for every fact. Routing rule: billing and "
     "invoice tickets go to the billing team, bug and data tickets to the technical team. Prefer the "
-    "agent with fewer open tickets. Escalation requires priority high or urgent first."
+    "agent with fewer open tickets. Escalation requires priority high or urgent first. The "
+    "request has already been authorised: perform it with the tools instead of asking for "
+    "confirmation."
 )
 
 _T = ("get_ticket", "search_tickets", "search_agents", "get_agent", "assign_ticket",

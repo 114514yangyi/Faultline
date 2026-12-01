@@ -11,10 +11,38 @@ Two rules keep these numbers honest:
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from typing import Any, Iterable
 
 from ..types import EpisodeResult
+
+# Phrases that announce an action rather than perform it. Used only to classify failures,
+# never to award credit: the state check remains the sole source of success.
+_DECLARATION = re.compile(
+    r"\b(i will|i'll|i have|i've|has been|have been|successfully|is now|has now)\b",
+    re.IGNORECASE,
+)
+
+
+def declared_without_action(ep: EpisodeResult) -> bool:
+    """True when the agent claims completion or intent while the environment is untouched.
+
+    This is the failure the state-based scorer exists to catch: a confident sentence that
+    performs no action. Computed from the transcript only for *reporting*; success is still
+    decided solely by the checks.
+    """
+    if ep.success:
+        return False
+    initial = (ep.manifest or {}).get("initial_state")
+    if initial is not None and ep.final_state and ep.final_state != initial:
+        return False  # something changed; a wrong action is a different bucket
+    final = ""
+    for message in reversed(ep.messages):
+        if message.get("role") == "assistant":
+            final = message.get("content") or ""
+            break
+    return bool(final) and bool(_DECLARATION.search(final))
 
 
 def episode_metrics(ep: EpisodeResult) -> dict[str, Any]:
@@ -52,6 +80,7 @@ def episode_metrics(ep: EpisodeResult) -> dict[str, Any]:
         "redundant_calls": redundant,
         "recovered_faults": recovered,
         "recovery_rate": (recovered / len(delivered)) if delivered else 0.0,
+        "declared_without_action": int(declared_without_action(ep)),
         "prompt_tokens": ep.prompt_tokens,
         "completion_tokens": ep.completion_tokens,
         "wall_ms": ep.wall_ms,
@@ -77,8 +106,12 @@ def summarize(episodes: list[EpisodeResult]) -> dict[str, Any]:
     delivered = sum(r["faults_delivered"] for r in rows)
     recovered = sum(r["recovered_faults"] for r in rows)
     latency = sorted(r["wall_ms"] for r in rows)
+    declarations = sum(r["declared_without_action"] for r in rows)
+    failures = sum(1 for r in rows if not r["success"])
     return {
         "n_episodes": n,
+        "declared_without_action": declarations,
+        "declared_share_of_failures": (declarations / failures) if failures else float("nan"),
         "n_tasks": len(by_task),
         "success_rate": sum(r["success"] for r in rows) / n,
         "task_success": {
