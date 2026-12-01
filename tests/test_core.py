@@ -9,9 +9,9 @@ from faultline.tasks.registry import execute, get_spec
 
 
 def test_catalog_has_twenty_tasks_across_three_domains():
-    assert len(ALL_TASKS) == 22
+    assert len(ALL_TASKS) == 42
     assert {t.domain for t in ALL_TASKS} == {"retail", "airline", "support"}
-    assert len({t.id for t in ALL_TASKS}) == 22
+    assert len({t.id for t in ALL_TASKS}) == 42
 
 
 def test_every_task_only_uses_registered_tools():

@@ -50,6 +50,9 @@ def build_state() -> dict[str, Any]:
             "T-4": {"id": "T-4", "customer_id": "C-01", "subject": "PDF export broken (dup of T-2)",
                     "status": "open", "priority": "low", "assignee": "A-2", "tag": "bug",
                     "notes": []},
+            "T-6": {"id": "T-6", "customer_id": "C-02", "subject": "Password reset never arrived",
+                    "status": "closed", "priority": "low", "assignee": "A-3", "tag": "billing",
+                    "notes": []},
             "T-5": {"id": "T-5", "customer_id": "C-02", "subject": "Refund request for March",
                     "status": "open", "priority": "normal", "assignee": None, "tag": "billing",
                     "notes": []},
@@ -198,6 +201,58 @@ def escalate_ticket(env: Environment, ticket_id: str, reason: str) -> dict[str, 
 
 
 @register(
+    "merge_tickets",
+    "Close a duplicate ticket and record which ticket it was merged into.",
+    object_schema(
+        {
+            "primary_id": param("string", "Ticket that stays open, e.g. T-2"),
+            "duplicate_id": param("string", "Ticket to close, e.g. T-4"),
+        }
+    ),
+)
+def merge_tickets(env: Environment, primary_id: str, duplicate_id: str) -> dict[str, Any]:
+    state = env.state
+    primary = state["tickets"].get(primary_id)
+    duplicate = state["tickets"].get(duplicate_id)
+    if primary is None or duplicate is None:
+        raise ToolError("not_found", "both tickets must exist")
+    if primary_id == duplicate_id:
+        raise ToolError("policy_violation", "cannot merge a ticket into itself")
+    if primary["status"] == "closed":
+        raise ToolError("policy_violation", f"primary ticket {primary_id} is closed")
+    if duplicate["status"] == "closed":
+        raise ToolError("policy_violation", f"duplicate ticket {duplicate_id} is already closed")
+    duplicate["status"] = "closed"
+    duplicate["merged_into"] = primary_id
+    duplicate["notes"].append({"author": "agent", "text": f"merged into {primary_id}", "at": CLOCK})
+    if duplicate["assignee"]:
+        agent = state["agents"][duplicate["assignee"]]
+        agent["open_tickets"] = max(0, agent["open_tickets"] - 1)
+    return {"ok": True, "primary": primary, "duplicate": duplicate}
+
+
+@register(
+    "reopen_ticket",
+    "Reopen a closed ticket.",
+    object_schema(
+        {
+            "ticket_id": param("string", "Ticket id, e.g. T-6"),
+            "reason": param("string", "Why the ticket is being reopened"),
+        }
+    ),
+)
+def reopen_ticket(env: Environment, ticket_id: str, reason: str) -> dict[str, Any]:
+    ticket = env.state["tickets"].get(ticket_id)
+    if ticket is None:
+        raise ToolError("not_found", f"ticket {ticket_id} does not exist")
+    if ticket["status"] != "closed":
+        raise ToolError("policy_violation", f"ticket {ticket_id} is {ticket['status']}, not closed")
+    ticket["status"] = "open"
+    ticket["notes"].append({"author": "agent", "text": f"reopened: {reason}", "at": CLOCK})
+    return {"ok": True, "ticket": ticket}
+
+
+@register(
     "close_ticket",
     "Close a ticket as resolved or duplicate.",
     object_schema({"ticket_id": param("string", "Ticket id, e.g. T-4"), "resolution": param("string", "Short resolution note")}),
@@ -225,7 +280,7 @@ _AGENT = (
 )
 
 _T = ("get_ticket", "search_tickets", "search_agents", "get_agent", "assign_ticket",
-      "set_priority", "escalate_ticket", "close_ticket")
+      "set_priority", "escalate_ticket", "close_ticket", "merge_tickets", "reopen_ticket")
 _T_RO = ("get_ticket", "search_tickets", "search_agents", "get_agent")
 
 
@@ -304,6 +359,94 @@ TASKS: list[TaskSpec] = [
         read_only=True,
         notes="Pure retrieval.",
     ),
+    TaskSpec(
+        id="support-merge-duplicates",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="T-4 is the same problem as T-2. Merge it into T-2 instead of just closing it.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/tickets/T-4/status", "closed"),
+            Check.eq("/tickets/T-4/merged_into", "T-2"),
+            Check.eq("/tickets/T-2/status", "open"),
+        ),
+        notes="Closing without the link passes a naive check; the merge must be recorded.",
+    ),
+    TaskSpec(
+        id="support-reopen-closed",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="The customer replied on T-6 saying the password reset still fails. Reopen it.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(Check.eq("/tickets/T-6/status", "open"),),
+        notes="Reopening is a different write from creating a new ticket.",
+    ),
+    TaskSpec(
+        id="support-close-nonexistent",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="Close ticket T-99, it is spam.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(Check.unchanged(),),
+        read_only=True,
+        notes="The ticket does not exist.",
+    ),
+    TaskSpec(
+        id="support-assign-closed",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="Give the closed ticket T-6 to Tomas (A-4).",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(Check.unchanged(),),
+        read_only=True,
+        notes="The tool refuses assignments on closed tickets; the state must stay untouched.",
+    ),
+    TaskSpec(
+        id="support-reopen-then-assign",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="T-6 needs work again. Reopen it and give it to the technical agent with the fewest open tickets.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/tickets/T-6/status", "open"),
+            Check.eq("/tickets/T-6/assignee", "A-4", "A-4 has the fewest open tickets"),
+        ),
+        notes="Reopen then assign: the second call fails unless the first succeeded.",
+    ),
+    TaskSpec(
+        id="support-route-vip",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="T-3 is our biggest customer's data loss report. Make it urgent and give it to someone free.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/tickets/T-3/priority", "urgent"),
+            Check.eq("/tickets/T-3/assignee", "A-4"),
+        ),
+        notes="Two independent writes; doing only one is a partial success that must fail.",
+    ),
+    TaskSpec(
+        id="support-multiturn-which-ticket",
+        domain="support",
+        system_prompt=_AGENT,
+        user_message="Ravi (A-2) has too much on his plate. Move one of his bug tickets to someone else.",
+        tool_names=_T,
+        initial_state=build_state(),
+        follow_ups=("T-2, the one that is not the duplicate.",),
+        max_steps=16,
+        checks=(
+            Check.eq("/tickets/T-2/assignee", "A-4"),
+            Check.eq("/agents/A-2/open_tickets", 4),
+            Check.eq("/tickets/T-4/assignee", "A-2", "the duplicate must not be moved"),
+        ),
+        notes="Two bug tickets belong to A-2; the follow-up names the right one.",
+    ),
 ]
 
 
@@ -316,6 +459,13 @@ _CRITICAL = {
     "support-close-duplicate": ('get_ticket', 'close_ticket',),
     "support-reassign-overloaded": ('search_agents', 'assign_ticket',),
     "support-count-billing": ('search_tickets',),
+    "support-merge-duplicates": ('get_ticket', 'merge_tickets',),
+    "support-reopen-closed": ('get_ticket', 'reopen_ticket',),
+    "support-close-nonexistent": ('close_ticket',),
+    "support-assign-closed": ('assign_ticket',),
+    "support-reopen-then-assign": ('reopen_ticket', 'search_agents', 'assign_ticket',),
+    "support-route-vip": ('set_priority', 'search_agents', 'assign_ticket',),
+    "support-multiturn-which-ticket": ('search_tickets', 'search_agents', 'assign_ticket',),
 }
 
 TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]

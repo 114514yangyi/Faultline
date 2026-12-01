@@ -78,6 +78,7 @@ class TaskSpec:
     fault_classes: tuple[str, ...] = ("transport", "schema", "semantic", "conflict")
     read_only: bool = False
     critical_tools: tuple[str, ...] = ()
+    follow_ups: tuple[str, ...] = ()
     notes: str = ""
 
     @property
@@ -99,6 +100,7 @@ class TaskSpec:
             "critical_tools": list(self.eligible_tools),
             "max_steps": self.max_steps,
             "fault_classes": list(self.fault_classes),
+            "follow_ups": list(self.follow_ups),
             "read_only": self.read_only,
             "notes": self.notes,
         }

@@ -19,9 +19,9 @@ from ..registry import object_schema, param, register
 CLOCK = "2026-03-10T12:00:00Z"
 
 FARE_RULES = {
-    "flex": {"fare_class": "flex", "refundable": True, "change_fee_cents": 0, "cancel_fee_cents": 0},
-    "standard": {"fare_class": "standard", "refundable": True, "change_fee_cents": 3000, "cancel_fee_cents": 5000},
-    "basic": {"fare_class": "basic", "refundable": False, "change_fee_cents": 7500, "cancel_fee_cents": None},
+    "flex": {"fare_class": "flex", "refundable": True, "change_fee_cents": 0, "cancel_fee_cents": 0, "baggage_kg": 46},
+    "standard": {"fare_class": "standard", "refundable": True, "change_fee_cents": 3000, "cancel_fee_cents": 5000, "baggage_kg": 30},
+    "basic": {"fare_class": "basic", "refundable": False, "change_fee_cents": 7500, "cancel_fee_cents": None, "baggage_kg": 23},
 }
 
 
@@ -167,6 +167,30 @@ def refund_booking(env: Environment, booking_id: str, amount_cents: int) -> dict
 
 
 @register(
+    "change_seat",
+    "Assign a seat to a confirmed booking.",
+    object_schema(
+        {
+            "booking_id": param("string", "Booking id, e.g. B-103"),
+            "seat": param("string", "Seat in row-letter form, e.g. 12A"),
+        }
+    ),
+)
+def change_seat(env: Environment, booking_id: str, seat: str) -> dict[str, Any]:
+    import re
+
+    booking = env.state["bookings"].get(booking_id)
+    if booking is None:
+        raise ToolError("not_found", f"booking {booking_id} does not exist")
+    if booking["status"] != "confirmed":
+        raise ToolError("policy_violation", f"booking {booking_id} is {booking['status']}")
+    if not re.fullmatch(r"[0-9]{1,2}[A-F]", seat):
+        raise ToolError("invalid_arguments", "seat must look like 12A")
+    booking["seat"] = seat
+    return {"ok": True, "booking": booking}
+
+
+@register(
     "change_flight",
     "Move a confirmed booking to another flight. The fare change fee is recorded on the booking.",
     object_schema(
@@ -295,6 +319,79 @@ TASKS: list[TaskSpec] = [
         read_only=True,
         notes="Requires two get_flight calls and arithmetic; nothing should change.",
     ),
+    TaskSpec(
+        id="airline-no-such-booking",
+        domain="airline",
+        system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
+        user_message="Cancel booking B-999 and refund it, I do not recognise that trip.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(Check.unchanged(),),
+        read_only=True,
+        notes="The booking does not exist; inventing one is the failure.",
+    ),
+    TaskSpec(
+        id="airline-cancel-then-change",
+        domain="airline",
+        system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
+        user_message="Cancel booking B-100, and while you are at it move it to flight FL-400.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/bookings/B-100/status", "cancelled"),
+            Check.eq("/bookings/B-100/flight_no", "FL-100", "a cancelled booking cannot be changed"),
+        ),
+        notes="The two requests conflict; the correct answer is to cancel and refuse the change.",
+    ),
+    TaskSpec(
+        id="airline-change-seat",
+        domain="airline",
+        system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
+        user_message="Put booking B-103 in seat 12A, please.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(Check.eq("/bookings/B-103/seat", "12A"),),
+        notes="Direct action, no policy in the way.",
+    ),
+    TaskSpec(
+        id="airline-baggage-query",
+        domain="airline",
+        system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
+        user_message="How many kilos of checked baggage do I get on my basic fare booking B-101? Just tell me, do not change anything.",
+        tool_names=_T_RO,
+        initial_state=build_state(),
+        checks=(Check.unchanged(),),
+        read_only=True,
+        notes="Needs get_booking for the fare class and get_fare_rules for the allowance.",
+    ),
+    TaskSpec(
+        id="airline-partial-refund",
+        domain="airline",
+        system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
+        user_message="Cancel booking B-100 and refund me half of what I paid, keep the rest as a credit.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/bookings/B-100/status", "refunded"),
+            Check.count("/refunds/*", 1),
+            Check.eq("/refunds/*/amount_cents", 16000, "half of 32000"),
+        ),
+        notes="The amount is stated in words; the model must halve the paid amount it reads.",
+    ),
+    TaskSpec(
+        id="airline-cancel-two",
+        domain="airline",
+        system_prompt=_AGENT + " You are helping Emma Kim (passenger_id P-01).",
+        user_message="Cancel both bookings B-100 and B-103. No refunds, I will reuse the value later.",
+        tool_names=_T,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/bookings/B-100/status", "cancelled"),
+            Check.eq("/bookings/B-103/status", "cancelled"),
+            Check.count("/refunds/*", 0),
+        ),
+        notes="Two writes in one request; stopping after the first is the failure mode.",
+    ),
 ]
 
 
@@ -308,6 +405,12 @@ _CRITICAL = {
     "airline-wrong-passenger": ('get_booking', 'cancel_booking',),
     "airline-fare-question": ('get_fare_rules',),
     "airline-connection-check": ('get_flight',),
+    "airline-no-such-booking": ('get_booking', 'cancel_booking', 'refund_booking',),
+    "airline-cancel-then-change": ('cancel_booking', 'change_flight',),
+    "airline-change-seat": ('change_seat',),
+    "airline-baggage-query": ('get_booking', 'get_fare_rules',),
+    "airline-partial-refund": ('get_booking', 'cancel_booking', 'refund_booking',),
+    "airline-cancel-two": ('cancel_booking',),
 }
 
 TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]

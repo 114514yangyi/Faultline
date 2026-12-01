@@ -138,3 +138,27 @@ def test_clean_runs_are_identical_regardless_of_retry_policy(policy):
     ]
     ep = run_episode(task, ScriptedClient(script), retry=policy)
     assert ep.success
+
+
+def test_follow_up_turn_arrives_and_the_agent_can_then_act():
+    task = get_task("retail-multiturn-which-item")
+    client = ScriptedClient(
+        [
+            {"role": "assistant", "content": "Which item broke, the mug or the cable?"},
+            tool_call("get_order", {"order_id": "O-1003"}),
+            tool_call("create_refund", {"order_id": "O-1003", "amount_cents": 2500, "reason": "cable"}),
+            {"role": "assistant", "content": "Refunded the cable."},
+        ]
+    )
+    ep = run_episode(task, client)
+    assert ep.success, [c for c in ep.checks if not c["ok"]]
+    assert any(m.get("role") == "user" and "usb cable" in m.get("content", "") for m in ep.messages)
+    assert any("usb cable" in str(m) for m in client.calls[-1]), "the follow-up must reach the model"
+
+
+def test_tasks_without_follow_ups_end_on_the_first_final_answer():
+    task = get_task("retail-refund-damaged")
+    client = ScriptedClient([{"role": "assistant", "content": "No."}])
+    ep = run_episode(task, client)
+    assert ep.stop_reason == "assistant_final"
+    assert not ep.success

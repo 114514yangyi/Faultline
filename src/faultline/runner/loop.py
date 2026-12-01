@@ -78,6 +78,7 @@ def run_episode(
         {"role": "system", "content": task.system_prompt or DEFAULT_SYSTEM},
         {"role": "user", "content": task.user_message},
     ]
+    follow_ups = list(task.follow_ups)
 
     records: list[ToolCallRecord] = []
     prompt_tokens = 0
@@ -103,6 +104,11 @@ def run_episode(
 
         tool_calls = message.get("tool_calls") or []
         if not tool_calls:
+            # A scripted follow-up keeps the conversation alive for one more turn. It is what
+            # lets a multi-turn task require the agent to ask before it can know enough.
+            if follow_ups:
+                messages.append({"role": "user", "content": follow_ups.pop(0)})
+                continue
             stop_reason = "assistant_final"
             break
 

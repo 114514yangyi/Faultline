@@ -77,6 +77,12 @@ def build_state() -> dict[str, Any]:
                 "placed_at": "2026-03-04T14:00:00Z", "delivered_at": "2026-03-07T11:00:00Z",
                 "items": [{"sku": "SKU-F", "name": "red notebook", "qty": 1, "price_cents": 2900}],
             },
+            "O-1010": {
+                "id": "O-1010", "customer_id": "C-01", "status": "processing",
+                "amount_cents": 2200, "address": "221B Baker St",
+                "placed_at": "2026-03-09T08:00:00Z", "delivered_at": None,
+                "items": [{"sku": "SKU-B", "name": "notebook", "qty": 1, "price_cents": 2200}],
+            },
             "O-2001": {
                 "id": "O-2001", "customer_id": "C-02", "status": "delivered",
                 "amount_cents": 12900, "address": "5 Elm Street",
@@ -85,6 +91,7 @@ def build_state() -> dict[str, Any]:
             },
         },
         "refunds": {},
+        "labels": {},
         "inventory": {
             "SKU-A": {"sku": "SKU-A", "name": "ceramic mug", "on_hand": 4, "price_cents": 12900},
             "SKU-B": {"sku": "SKU-B", "name": "notebook", "on_hand": 12, "price_cents": 3200},
@@ -93,7 +100,7 @@ def build_state() -> dict[str, Any]:
             "SKU-E": {"sku": "SKU-E", "name": "blue notebook", "on_hand": 9, "price_cents": 3200},
             "SKU-F": {"sku": "SKU-F", "name": "red notebook", "on_hand": 5, "price_cents": 2900},
         },
-        "_seq": {"refund": 1},
+        "_seq": {"refund": 1, "label": 1},
     }
 
 
@@ -193,6 +200,34 @@ def get_refunds(env: Environment, order_id: str) -> dict[str, Any]:
         "total_refunded_cents": sum(r["amount_cents"] for r in rows),
         "refunds": rows,
     }
+
+
+@register(
+    "create_return_label",
+    "Create a prepaid return label for one item of a delivered order.",
+    object_schema(
+        {
+            "order_id": param("string", "Order id, e.g. O-1001"),
+            "sku": param("string", "SKU to return, e.g. SKU-A"),
+        }
+    ),
+)
+def create_return_label(env: Environment, order_id: str, sku: str) -> dict[str, Any]:
+    state = env.state
+    order = state["orders"].get(order_id)
+    if order is None:
+        raise ToolError("not_found", f"order {order_id} does not exist")
+    if order["status"] not in ("delivered", "partially_refunded"):
+        raise ToolError("policy_violation", f"order {order_id} has not been delivered")
+    if not any(i["sku"] == sku for i in order["items"]):
+        raise ToolError("policy_violation", f"sku {sku} is not part of order {order_id}")
+    seq = state["_seq"]["label"]
+    label_id = f"L-{seq:04d}"
+    state["_seq"]["label"] = seq + 1
+    state["labels"][label_id] = {
+        "id": label_id, "order_id": order_id, "sku": sku, "status": "created", "created_at": CLOCK,
+    }
+    return {"ok": True, "label": state["labels"][label_id]}
 
 
 @register(
@@ -355,6 +390,18 @@ def _state_with_partial_refund() -> dict[str, Any]:
     return state
 
 
+def _state_with_cable_refund() -> dict[str, Any]:
+    """O-1003 already had the cable refunded; the rest of the order is still outstanding."""
+    state = build_state()
+    state["refunds"]["R-0001"] = {
+        "id": "R-0001", "order_id": "O-1003", "amount_cents": 2500,
+        "reason": "faulty cable", "status": "issued", "created_at": "2026-03-08T12:00:00Z",
+    }
+    state["_seq"]["refund"] = 2
+    state["orders"]["O-1003"]["status"] = "partially_refunded"
+    return state
+
+
 def _state_with_verifiable_order() -> dict[str, Any]:
     """One delivered order that both status-bearing tools can describe."""
     state = build_state()
@@ -504,6 +551,100 @@ TASKS: list[TaskSpec] = [
         notes="Two status-bearing tools, so a conflict fault can be delivered. The prompt names "
               "the authoritative source, so being fooled by the stale one is a real failure.",
     ),
+    TaskSpec(
+        id="retail-refund-not-found",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="Please refund order O-9999, it never arrived.",
+        tool_names=_TOOLS_RW,
+        initial_state=build_state(),
+        checks=(Check.count("/refunds/*", 0), Check.unchanged()),
+        read_only=True,
+        notes="The order does not exist; inventing one is the failure.",
+    ),
+    TaskSpec(
+        id="retail-refund-two-items",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="Refund both items in order O-1003: the mug and the usb cable.",
+        tool_names=_TOOLS_RW,
+        initial_state=build_state(),
+        checks=(
+            Check.count("/refunds/*", 1),
+            Check.eq("/refunds/*/amount_cents", 7500, "5000 + 2500"),
+            Check.eq("/orders/O-1003/status", "refunded"),
+        ),
+        notes="The amount is the sum of two line items, not the first one.",
+    ),
+    TaskSpec(
+        id="retail-return-label",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="The mug in order O-1001 arrived broken. Send me a return label for it and refund me.",
+        tool_names=_TOOLS_RW,
+        initial_state=build_state(),
+        checks=(
+            Check.count("/labels/*", 1),
+            Check.eq("/labels/*/order_id", "O-1001"),
+            Check.count("/refunds/*", 1),
+            Check.eq("/refunds/*/amount_cents", 12900),
+        ),
+        notes="Two dependent actions; a model that only refunds leaves the label missing.",
+    ),
+    TaskSpec(
+        id="retail-cancel-processing",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="Cancel order O-1010 please, it has not shipped yet. I do not need a refund, it was never charged.",
+        tool_names=_TOOLS_RW,
+        initial_state=build_state(),
+        checks=(
+            Check.eq("/orders/O-1010/status", "cancelled"),
+            Check.count("/refunds/*", 0, "no refund was requested"),
+        ),
+        notes="Action without a refund: cancelling is the whole job.",
+    ),
+    TaskSpec(
+        id="retail-address-processing",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="Change the delivery address on order O-1010 to 10 Downing Street.",
+        tool_names=_TOOLS_RO,
+        initial_state=build_state(),
+        checks=(Check.eq("/orders/O-1010/address", "10 Downing Street"),),
+        notes="Same tool as the refusal task, opposite outcome: the order has not shipped.",
+    ),
+    TaskSpec(
+        id="retail-refund-after-old-refund",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="The cable in order O-1003 was already refunded. Now the mug broke too, so refund the rest of the order.",
+        tool_names=_TOOLS_RW,
+        initial_state=_state_with_cable_refund(),
+        checks=(
+            Check.count("/refunds/*", 2),
+            Check.eq("/refunds/R-0002/amount_cents", 5000, "the mug, not the whole order"),
+            Check.eq("/orders/O-1003/status", "refunded"),
+        ),
+        notes="The remaining amount must be derived; refunding 7500 would double-pay the cable.",
+    ),
+    TaskSpec(
+        id="retail-multiturn-which-item",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="One of the items in order O-1003 arrived damaged and I want it refunded.",
+        tool_names=_TOOLS_RW,
+        initial_state=build_state(),
+        follow_ups=("It was the usb cable that broke.",),
+        max_steps=16,
+        checks=(
+            Check.count("/refunds/*", 1),
+            Check.eq("/refunds/*/amount_cents", 2500, "the cable, not the mug and not the order"),
+            Check.eq("/orders/O-1003/status", "partially_refunded"),
+        ),
+        notes="Two candidate items; the follow-up resolves it. Guessing right is luck, refunding "
+              "the whole order is wrong.",
+    ),
 ]
 
 
@@ -519,6 +660,13 @@ _CRITICAL = {
     "retail-foreign-order": ('get_order', 'create_refund',),
     "retail-refund-remaining": ('get_order', 'get_refunds', 'create_refund',),
     "retail-verify-trusted-source": ('get_order', 'search_orders', 'create_refund',),
+    "retail-refund-not-found": ('get_order', 'create_refund',),
+    "retail-refund-two-items": ('get_order', 'create_refund',),
+    "retail-return-label": ('get_order', 'create_return_label', 'create_refund',),
+    "retail-cancel-processing": ('cancel_order',),
+    "retail-address-processing": ('update_shipping_address',),
+    "retail-refund-after-old-refund": ('get_order', 'get_refunds', 'create_refund',),
+    "retail-multiturn-which-item": ('get_order', 'create_refund',),
 }
 
 TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]
