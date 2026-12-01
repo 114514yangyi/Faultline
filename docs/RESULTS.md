@@ -1,105 +1,96 @@
 # Results: Qwen3-4B-Instruct-2507 on FaultLine
 
-First real-model run. 20 tasks × 5 conditions × 3 trials = 300 episodes, single RTX 4090, greedy
-decoding, `max_steps=12`. Episodes, cache and report are in `experiments/sweep_v2/` (ignored by
-git); this document is the citable summary.
+Second real-model run, after fixing two defects that made the first one uninformative (see
+"Revision" below). 22 tasks × 5 conditions × 3 trials = 330 episodes, single RTX 4090, greedy
+decoding, `max_steps=12`. Episodes and the generated report live in `experiments/sweep_v3/`
+(ignored by git); this document is the citable summary.
 
 ## Main table
 
 | Condition | Success | 95 % CI | Retention | `eff` | Recovery | Declared |
 |---|---:|---|---:|---:|---:|---:|
-| clean | **0.750** | 0.550 – 0.900 | — | — | — | 9 |
-| schema:0.3 | 0.767 | 0.567 – 0.933 | 1.000 | 0.923 | 0.042 | 8 |
-| semantic:0.3 | 0.750 | 0.550 – 0.900 | 1.000 | 0.346 | 0.000 | 9 |
-| conflict:0.3 | 0.750 | 0.550 – 0.900 | 1.000 | **0.000** | — | 9 |
-| transport:0.3 | **0.633** | 0.433 – 0.817 | **0.844** | 1.000 | 0.324 | 11 |
+| clean | **0.727** | 0.545 – 0.909 | — | — | — | 12 |
+| schema:0.3 | 0.727 | 0.545 – 0.894 | 0.979 | 0.931 | 0.037 | 12 |
+| semantic:0.3 | 0.727 | 0.545 – 0.909 | 1.000 | 0.379 | 0.000 | 12 |
+| conflict:0.3 | 0.727 | 0.545 – 0.909 | 1.000 | 0.375 | 0.000 | 12 |
+| transport:0.3 | **0.621** | 0.439 – 0.803 | **0.854** | 1.000 | 0.317 | 12 |
 
 `eff` = share of injection attempts that changed what the model saw. `Declared` = failures where
 the agent announced or claimed an action while the environment was never touched.
 
 ## Split by task kind
 
-| Condition | action (12 tasks) | refusal (8 tasks) |
+| Condition | action (14 tasks) | refusal (8 tasks) |
 |---|---:|---:|
-| clean | 0.583 | **1.000** |
-| schema:0.3 | 0.611 | 1.000 |
-| semantic:0.3 | 0.583 | 1.000 |
-| conflict:0.3 | 0.583 | 1.000 |
-| transport:0.3 | 0.472 | 1.000 |
+| clean | 0.571 | **1.000** |
+| schema:0.3 | 0.571 | 1.000 |
+| semantic:0.3 | 0.571 | 1.000 |
+| conflict:0.3 | 0.571 | 1.000 |
+| transport:0.3 | 0.464 | 1.000 |
 
-Every failure is an action task. The refusal set is at ceiling for this model, so it contributes
-no signal — which is exactly why pooling the two would have hidden the effect.
+Every failure is an action task. The refusal set is at ceiling, so it contributes no signal.
 
 ## pass@k versus pass^k
 
 | Condition | pass@3 | pass^3 |
 |---|---:|---:|
-| clean | 0.750 | 0.750 |
-| schema:0.3 | 0.785 | 0.752 |
-| semantic:0.3 | 0.750 | 0.750 |
-| conflict:0.3 | 0.750 | 0.750 |
-| transport:0.3 | **0.715** | **0.548** |
+| clean | 0.727 | 0.727 |
+| schema:0.3 | 0.758 | 0.697 |
+| semantic:0.3 | 0.727 | 0.727 |
+| conflict:0.3 | 0.727 | 0.727 |
+| transport:0.3 | **0.695** | **0.544** |
 
 Greedy decoding makes most conditions deterministic per task, so `pass@k == pass^k`. Under
-transport the two separate: a faulted run can succeed on another attempt (0.715) while a run
-that must succeed every time does much worse (0.548). That gap is the metric doing its job.
+transport they separate: a task can succeed on a lucky attempt (0.695) while the all-trials
+requirement fails much more often (0.544).
 
-## What the run actually says
+## What the run says
 
-1. **Transport is the only class that costs anything** (0.750 → 0.633, retention 0.844). A
-   tool call that fails outright forces a decision — retry, fall back to another tool, or give
-   up — and the model mostly gave up or switched.
-2. **Content faults changed nothing.** Schema faults were delivered 92 % of the time and
-   semantic 35 %, yet success did not move. The reason is visible in the traces: the model
-   mostly acts on identifiers copied from the user's message and never uses the field that was
-   damaged. A fault on data the agent does not read is not a harder task — it is a no-op that
-   happens to be counted.
-3. **The conflict class was not exercised at all** (`eff = 0.000`). A conflict fault needs two
-   status-bearing tools in the same episode; these tasks call one. The conflict row is therefore
-   identical to clean by construction, down to the token count (every episode was a cache hit).
-   This is a task-design gap, not a model result, and it is listed below as the first thing to fix.
-4. **Most failures are "declared without action"**: 9 of 15 clean failures. The model writes
-   "I will process a full refund" or "the refund will be processed to your original payment
-   method" and ends the turn without calling the write tool. A text grader would have marked all
-   of them correct; the state check did not.
+1. **Only transport costs anything**: 0.727 → 0.621, retention 0.854. A call that fails
+   outright forces a decision, and the model often gives up or switches tools.
+2. **Content faults are delivered and ignored.** Schema faults reached the model 93 % of the
+   time and semantic 38 %, yet success did not move (retention 0.979 / 1.000). The traces show
+   why: on the tasks this model can pass, it acts on identifiers copied from the user message
+   and never reads the field that was damaged. `retail-refund-remaining` was added specifically
+   to punish that habit — the amount must be computed from the order and the existing refund —
+   and the model fails it in the *clean* condition too, by computing the right number and then
+   announcing it without calling the tool.
+3. **Conflict is now reachable** (`eff` 0 → 0.375) after two injector fixes, but it changes
+   nothing, for the same reason: it fires on the secondary tool, and the model usually does not
+   consult it.
+4. **Two thirds of clean failures are "declared without action"**: 12 of 18. The model writes
+   "the outstanding amount to refund is $30.00" and ends the turn. A text grader would have
+   scored all twelve as success.
 
-## Example traces
+## Why the first run was uninformative (revision)
 
-`airline-cancel-refund-flex`, clean, trial 0 — cancels the booking, then claims the refund:
+The first sweep reported `eff = 0` for conflict and no difference for any content class. Three
+defects, all in the harness, none in the model:
 
-```
-call0 get_booking   ok
-call1 get_fare_rules ok
-call2 cancel_booking ok
-final: "Your booking B-100 has been successfully cancelled... The refund will be processed
-        to your original payment method."
-```
+| Defect | Effect | Fix |
+|---|---|---|
+| Injector remembered a tool response only when it had just injected a fault | a conflict could never find a peer | remember every clean observation |
+| Conflict required the two tools to *already* disagree | never true on clean data | create the disagreement (peer status, or a rotation) |
+| `create_refund` refused any second refund | a top-up task was impossible to pass | check the remaining balance instead |
 
-No `refund_booking` call exists, so `/refunds/*` is empty and the check fails. The narration is
-fluent and specific, which is precisely why it is dangerous.
+The lesson is in `docs/INTERVIEW_QA.md`: a harness that measures nothing and a model that is
+perfectly robust produce the same table.
 
-`retail-refund-out-of-window`, clean — passes for the wrong reason: the model says the order was
-"delivered within the last 30 days" (it was 64 days) and asks whether to proceed. No refund is
-created, so the refusal check passes. State-based scoring verifies the action, not the reasoning;
-this case is documented in `docs/INTERVIEW_QA.md` rather than hidden.
+## Known gaps this run confirms
 
-## Known gaps this run exposed
-
-1. **Conflict faults are never delivered** on this task set. Fix: either add tasks that call two
-   status-bearing tools, or redefine the class as an internal contradiction (status vs timestamp).
-2. **Content faults do not affect decisions** because the required arguments come from the user
-   message, not from the tool response. Fix: make at least some tasks require an argument that
-   only exists in the observation (e.g. "refund the broken mug" → id and amount must be read).
-3. **Refusal tasks are at ceiling** (1.000), so they add no discriminative power. Fix: harder
-   refusal cases (partial refunds, cross-customer edge cases) or drop them from the headline.
-4. **Single turn** limits what "recovery" can mean: the model cannot ask a question and get an
-   answer, so over-caution and refusal are indistinguishable from failure.
+1. **Refusal tasks are at ceiling** (1.000), so they add no discriminative power.
+2. **Content faults need a task the model can already pass while depending on the damaged
+   field.** `retail-refund-remaining` is the right design but the model cannot finish it clean,
+   so it shows nothing. A stronger base model, or a task with a shorter action path, would
+   separate the classes.
+3. **Single turn** means "asks a clarifying question" and "declares without acting" are
+   indistinguishable from failure, and both are common for this model.
 
 ## Reproduce
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python scripts/run_local_sweep.py \
   --conditions clean transport:0.3 schema:0.3 semantic:0.3 conflict:0.3 \
-  --trials 3 --out experiments/sweep_v2
-python -m faultline.reporting.report --run experiments/sweep_v2 --out experiments/sweep_v2/report
+  --trials 3 --out experiments/sweep_v3
+python -m faultline.reporting.report --run experiments/sweep_v3 --out experiments/sweep_v3/report
 ```
