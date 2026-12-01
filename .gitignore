@@ -21,3 +21,8 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# local agent database (may contain user conversations)
+*.db
+*.db-wal
+*.db-shm
