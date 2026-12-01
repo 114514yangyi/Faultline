@@ -228,7 +228,7 @@ docs/          protocol notes and experiment reports
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
 | Interview notes (`docs/INTERVIEW_QA.md`) | done |
 | CI: `uv run pytest` + allocation table on every push | done |
-| Real-model sweep | **blocked**: no working GPU on the host |
+| Real-model sweep: 20 tasks × 5 conditions × 3 trials (`docs/RESULTS.md`) | done |
 | Multi-turn tasks with a user simulator | not started |
 
 ## Relation to prior work
