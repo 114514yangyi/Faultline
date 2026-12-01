@@ -17,3 +17,12 @@ temperature: 0.0
 max_tokens: 1024
 out_dir: experiments/smoke_sweep
 report: true
+
+# Harness options (all optional):
+#   resume: true              skip (task, trial, model, condition, retry) already on disk
+#   cache: true               serve identical requests from experiments/*/cache
+#   concurrency: 4            run episodes in parallel (episodes are independent)
+#   requests_per_second: 5.0  space provider calls; cache hits are free
+resume: false
+cache: true
+concurrency: 1

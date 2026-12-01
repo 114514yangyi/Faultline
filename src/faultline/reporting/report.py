@@ -20,9 +20,10 @@ from .export import load_episodes
 from .plots import fault_heatmap, recovery_cost_pareto, robustness_curve
 from .replay import render_trace
 from .runner_metrics import episode_rows
-from .tables import condition_table, failure_cases, markdown_table, pass_k_table
+from .tables import condition_table, failure_cases, kind_table, markdown_table, pass_k_table
 
-MAIN_COLUMNS = ["model", "condition", "episodes", "tasks", "success", "ci_low", "ci_high", "retention", "recovery", "avg_tokens", "p95_ms"]
+MAIN_COLUMNS = ["model", "condition", "episodes", "tasks", "success", "ci_low", "ci_high", "retention", "eff", "recovery", "avg_tokens", "p95_ms"]
+KIND_COLUMNS = ["model", "condition", "kind", "tasks", "success", "ci_low", "ci_high"]
 PASS_K_COLUMNS = ["model", "condition", "tasks", "trials", "pass@1", "pass^1", "pass@2", "pass^2", "pass@3", "pass^3"]
 
 
@@ -49,6 +50,7 @@ def build_report(
     figures.mkdir(parents=True, exist_ok=True)
 
     main_rows = condition_table(episodes, seed=seed)
+    kind_rows = kind_table(episodes, seed=seed)
     pk_rows = pass_k_table(episodes)
 
     heat = fault_heatmap(main_rows, figures / "heatmap.png")
@@ -85,9 +87,18 @@ def build_report(
         "",
         "Success is the mean over tasks; the interval is a task-level bootstrap (trials of one "
         "task are not independent). Retention divides the faulty success rate by the same "
-        "model's clean rate on the same tasks.",
+        "model's clean rate on the same tasks. `eff` is the share of injection attempts that "
+        "actually changed what the model saw; recovery and retention only make sense on "
+        "delivered faults.",
         "",
         markdown_table(main_rows, MAIN_COLUMNS),
+        "",
+        "### Action versus refusal",
+        "",
+        "Refusal tasks are correct when nothing changes, so they are structurally easier than "
+        "tasks that must edit state. Pooling them lets a model look better by refusing more.",
+        "",
+        markdown_table(kind_rows, KIND_COLUMNS),
         "",
     ]
 

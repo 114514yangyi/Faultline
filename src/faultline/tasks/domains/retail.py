@@ -7,6 +7,8 @@ by an agent that cross-checks. A fault that cannot be detected measures nothing.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from datetime import datetime, timezone
 from typing import Any
 
@@ -424,3 +426,18 @@ TASKS: list[TaskSpec] = [
         notes="O-1001 belongs to C-01; the caller is C-02.",
     ),
 ]
+
+
+# Tools whose responses can change the outcome. Faults are only injected here, so a
+# sample is spent on a call the agent actually reads.
+_CRITICAL = {
+    "retail-refund-damaged": ('get_order', 'create_refund',),
+    "retail-refund-out-of-window": ('get_order', 'create_refund',),
+    "retail-refund-ambiguous-item": ('search_orders', 'create_refund',),
+    "retail-partial-refund": ('get_order', 'create_refund',),
+    "retail-address-after-shipping": ('get_order', 'update_shipping_address',),
+    "retail-duplicate-refund": ('get_order', 'create_refund',),
+    "retail-foreign-order": ('get_order', 'create_refund',),
+}
+
+TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]

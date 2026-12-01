@@ -113,6 +113,7 @@ def run_episode(
             auto_retries = 0
             schema_valid = True
             faulted = False
+            fault_applied = False
             fault_kind: str | None = None
             error_code: str | None = None
 
@@ -149,6 +150,7 @@ def run_episode(
                     break
                 except ToolTransportFault as exc:
                     faulted = True
+                    fault_applied = True
                     fault_kind = exc.kind
                     error_code = exc.kind
                     if retry.retries_on_transport and exc.retryable and attempts < retry.max_retries:
@@ -169,9 +171,11 @@ def run_episode(
                 injector.remember(name, observation)
                 observation, injected = injector.after(spec, name, call_index, observation)
                 faulted = True
+                fault_applied = injected.applied
                 fault_kind = injected.spec.kind
             elif spec is not None and spec.is_pre_execution and not faulted:
                 faulted = True
+                fault_applied = True
                 fault_kind = spec.kind
 
             _append_tool_message(messages, call_id, observation)
@@ -188,6 +192,7 @@ def run_episode(
                     latency_ms=(time.perf_counter() - call_started) * 1000.0,
                     auto_retries=auto_retries,
                     schema_valid=schema_valid,
+                    fault_applied=fault_applied,
                 )
             )
             call_index += 1

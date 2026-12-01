@@ -12,15 +12,19 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .faults import make_injector
-from .reporting.export import save_episodes
+from .reporting.export import EpisodeWriter, load_episodes
 from .reporting.manifest import build_manifest, write_manifest
 from .reporting.report import build_report
+from .types import EpisodeResult
 from .runner import ChatClient, OpenAIChatClient, RetryPolicy, run_episode
+from .runner.cache import CachedClient, ResponseCache
+from .runner.ratelimit import RateLimitedClient, RateLimiter
 from .tasks import ALL_TASKS, get_task
 
 ClientFactory = Callable[[str, int], ChatClient]
@@ -41,6 +45,10 @@ class SweepConfig:
     max_steps: int | None = None
     out_dir: str = "experiments/sweep"
     report: bool = True
+    resume: bool = False
+    cache: bool = True
+    concurrency: int = 1
+    requests_per_second: float | None = None
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> "SweepConfig":
@@ -86,44 +94,79 @@ def run_sweep(
     tasks = select_tasks(config)
     out_dir = Path(config.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    episodes_path = out_dir / "episodes.jsonl"
+    cache = ResponseCache(out_dir / "cache") if config.cache else ResponseCache(None)
+    limiter = RateLimiter(config.requests_per_second) if config.requests_per_second else None
 
-    episodes = []
-    combos = list(itertools.product(config.conditions, config.retry_modes, tasks))
-    total = len(combos) * config.trials
-    done = 0
-    for condition, retry_mode, task in combos:
-        for trial in range(config.trials):
-            injector = make_injector(condition, seed=config.seed, task_id=task.id, trial=trial)
-            manifest = build_manifest(
-                run_id=f"{config.model}|{condition}|{retry_mode}|seed{config.seed}",
-                model=config.model,
-                condition=condition,
-                retry_mode=retry_mode,
-                seed=config.seed,
-                trials=config.trials,
-                task_ids=[t.id for t in tasks],
-                repo_path=Path(__file__).resolve().parents[2],
-                extra={"base_url": config.base_url, "temperature": config.temperature,
-                       "initial_state": dict(task.initial_state)},
-            )
-            manifest_dict = manifest.to_dict()
-            manifest_dict["initial_state"] = dict(task.initial_state)
-            episode = run_episode(
-                task,
-                factory(task.id, trial),
-                injector=injector,
-                retry=RetryPolicy(mode=retry_mode),
-                max_steps=config.max_steps,
-                trial=trial,
-                manifest=manifest_dict,
-            )
-            episodes.append(episode)
-            done += 1
-            if progress:
-                flag = "ok" if episode.success else "FAIL"
-                progress(f"[{done}/{total}] {condition:16s} {retry_mode:8s} {task.id:32s} trial{trial} -> {flag}")
+    jobs = [
+        (condition, retry_mode, task, trial)
+        for condition, retry_mode, task in itertools.product(config.conditions, config.retry_modes, tasks)
+        for trial in range(config.trials)
+    ]
 
-    save_episodes(out_dir / "episodes.jsonl", episodes)
+    def run_one(job: tuple[str, str, Any, int]) -> EpisodeResult:
+        condition, retry_mode, task, trial = job
+        injector = make_injector(
+            condition, seed=config.seed, task_id=task.id, trial=trial,
+            eligible_tools=task.eligible_tools,
+        )
+        manifest = build_manifest(
+            run_id=f"{config.model}|{condition}|{retry_mode}|seed{config.seed}",
+            model=config.model,
+            condition=condition,
+            retry_mode=retry_mode,
+            seed=config.seed,
+            trials=config.trials,
+            task_ids=[t.id for t in tasks],
+            repo_path=Path(__file__).resolve().parents[2],
+            extra={"base_url": config.base_url, "temperature": config.temperature,
+                   "initial_state": dict(task.initial_state)},
+        )
+        manifest_dict = manifest.to_dict()
+        manifest_dict["initial_state"] = dict(task.initial_state)
+        client = factory(task.id, trial)
+        if config.requests_per_second:
+            client = RateLimitedClient(client, limiter)
+        if config.cache:
+            client = CachedClient(client, cache, config.temperature, config.max_tokens)
+        return run_episode(
+            task,
+            client,
+            injector=injector,
+            retry=RetryPolicy(mode=retry_mode),
+            max_steps=config.max_steps,
+            trial=trial,
+            manifest=manifest_dict,
+        )
+
+    completed = 0
+    with EpisodeWriter(episodes_path, resume=config.resume) as writer:
+        pending = [
+            job for job in jobs
+            if writer.should_run((job[2].id, job[3], config.model, job[0], job[1]))
+        ]
+        skipped = len(jobs) - len(pending)
+        if skipped and progress:
+            progress(f"[resume] {skipped} episodes already on disk, {len(pending)} to run")
+
+        if config.concurrency > 1:
+            with ThreadPoolExecutor(max_workers=config.concurrency) as pool:
+                futures = {pool.submit(run_one, job): job for job in pending}
+                for future in as_completed(futures):
+                    episode = future.result()
+                    writer.write(episode)
+                    completed += 1
+                    if progress:
+                        _report(progress, completed, len(pending), episode)
+        else:
+            for job in pending:
+                episode = run_one(job)
+                writer.write(episode)
+                completed += 1
+                if progress:
+                    _report(progress, completed, len(pending), episode)
+
+    episodes = load_episodes(episodes_path)
     write_manifest(out_dir / "manifest.json", build_manifest(
         run_id=f"{config.model}|sweep",
         model=config.model,
@@ -133,12 +176,22 @@ def run_sweep(
         trials=config.trials,
         task_ids=[t.id for t in tasks],
         repo_path=Path(__file__).resolve().parents[2],
-        extra={"base_url": config.base_url},
+        extra={"base_url": config.base_url, "cache": cache.stats(),
+               "requests_per_second": config.requests_per_second},
     ))
 
     if config.report:
         build_report(episodes, out_dir / "report", title=f"FaultLine · {config.model}")
     return out_dir
+
+
+def _report(progress: Callable[[str], None], done: int, total: int, episode: EpisodeResult) -> None:
+    flag = "ok" if episode.success else "FAIL"
+    manifest = episode.manifest or {}
+    progress(
+        f"[{done}/{total}] {manifest.get('condition', ''):16s} {manifest.get('retry_mode', ''):8s} "
+        f"{episode.task_id:32s} trial{episode.trial} -> {flag}"
+    )
 
 
 def main() -> None:

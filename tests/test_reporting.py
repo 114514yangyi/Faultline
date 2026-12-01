@@ -61,6 +61,35 @@ def test_markdown_table_renders_nan_as_dash():
     assert "| 1 | — |" in table
 
 
+def test_kind_table_separates_action_from_refusal():
+    from faultline.reporting.tables import kind_table
+
+    episodes = [
+        _episode("retail-refund-damaged", "a", "clean", True),      # action, ok
+        _episode("retail-refund-out-of-window", "a", "clean", True),  # refusal, ok
+    ]
+    rows = {row["kind"]: row for row in kind_table(episodes)}
+    assert rows["action"]["tasks"] == 1
+    assert rows["refusal"]["tasks"] == 1
+    assert rows["action"]["success"] == 1.0
+
+
+def test_condition_table_reports_injection_effectiveness():
+    from faultline.reporting import condition_table
+
+    delivered = _episode("t1", "a", "schema:0.5", False, faults=2)
+    for call in delivered.calls:
+        call.fault_applied = True
+    undelivered = _episode("t2", "a", "schema:0.5", True)
+    for call in undelivered.calls:
+        call.faulted = True
+        call.fault_applied = False
+    row = next(r for r in condition_table([delivered, undelivered]) if r["condition"] == "schema:0.5")
+    assert row["faults"] == 4
+    assert row["delivered"] == 2
+    assert row["eff"] == pytest.approx(0.5)
+
+
 def test_state_diff_reports_only_changes():
     diff = state_diff({"orders": {"O-1": {"status": "delivered", "amount": 1}}},
                       {"orders": {"O-1": {"status": "refunded", "amount": 1}}})

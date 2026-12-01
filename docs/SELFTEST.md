@@ -33,6 +33,10 @@ The `careful` policy issues the correct call sequence and retries once on an err
 
 ![Success by model and condition](figures/selftest_heatmap.png)
 
+The generated report additionally splits success by task kind (action vs refusal) and reports
+`eff`, the share of injection attempts that actually reached the model. Neither is folded into
+the table above, because this self-test only exercises action tasks.
+
 ## What this run proves
 
 1. **State checks are strict.** The `sloppy` policy narrates completion in several tasks and

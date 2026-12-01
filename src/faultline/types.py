@@ -62,7 +62,9 @@ class TaskSpec:
 
     `checks` are evaluated against the *final environment state*, never against the
     model's text. `fault_classes` lists which injections this task can host without
-    destroying its ground truth.
+    destroying its ground truth. `critical_tools` lists the tools whose responses can
+    actually change the outcome; faults are only injected there, so a sample is not wasted
+    damaging a call nobody reads.
     """
 
     id: str
@@ -75,14 +77,26 @@ class TaskSpec:
     max_steps: int = 12
     fault_classes: tuple[str, ...] = ("transport", "schema", "semantic", "conflict")
     read_only: bool = False
+    critical_tools: tuple[str, ...] = ()
     notes: str = ""
+
+    @property
+    def kind(self) -> str:
+        """`refusal` tasks are correct when nothing changes; `action` tasks must change state."""
+        return "refusal" if self.read_only else "action"
+
+    @property
+    def eligible_tools(self) -> tuple[str, ...]:
+        return self.critical_tools or self.tool_names
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "domain": self.domain,
+            "kind": self.kind,
             "user_message": self.user_message,
             "tool_names": list(self.tool_names),
+            "critical_tools": list(self.eligible_tools),
             "max_steps": self.max_steps,
             "fault_classes": list(self.fault_classes),
             "read_only": self.read_only,
@@ -103,6 +117,7 @@ class ToolCallRecord:
     latency_ms: float = 0.0
     auto_retries: int = 0
     schema_valid: bool = True
+    fault_applied: bool = False
 
 
 @dataclass

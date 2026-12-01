@@ -19,9 +19,10 @@ from ..types import EpisodeResult
 
 def episode_metrics(ep: EpisodeResult) -> dict[str, Any]:
     faulted = [c for c in ep.calls if c.faulted]
+    delivered = [c for c in ep.calls if c.fault_applied]
     recovered = 0
     for i, call in enumerate(ep.calls):
-        if not call.faulted:
+        if not call.fault_applied:
             continue
         if any(
             later.tool == call.tool and later.ok and not later.faulted
@@ -45,11 +46,12 @@ def episode_metrics(ep: EpisodeResult) -> dict[str, Any]:
         "assistant_turns": assistant_turns,
         "tool_calls": len(ep.calls),
         "faulted_calls": len(faulted),
+        "faults_delivered": len(delivered),
         "transport_errors": sum(1 for c in ep.calls if c.error_code and not c.ok),
         "schema_invalid_calls": sum(1 for c in ep.calls if not c.schema_valid),
         "redundant_calls": redundant,
         "recovered_faults": recovered,
-        "recovery_rate": (recovered / len(faulted)) if faulted else 0.0,
+        "recovery_rate": (recovered / len(delivered)) if delivered else 0.0,
         "prompt_tokens": ep.prompt_tokens,
         "completion_tokens": ep.completion_tokens,
         "wall_ms": ep.wall_ms,
@@ -71,7 +73,8 @@ def summarize(episodes: list[EpisodeResult]) -> dict[str, Any]:
     rows = [episode_metrics(ep) for ep in episodes]
     by_task = per_task_success(episodes)
     n = len(rows)
-    faulted = sum(r["faulted_calls"] for r in rows)
+    attempted = sum(r["faulted_calls"] for r in rows)
+    delivered = sum(r["faults_delivered"] for r in rows)
     recovered = sum(r["recovered_faults"] for r in rows)
     latency = sorted(r["wall_ms"] for r in rows)
     return {
@@ -83,7 +86,8 @@ def summarize(episodes: list[EpisodeResult]) -> dict[str, Any]:
         },
         "schema_invalid_rate": sum(r["schema_invalid_calls"] for r in rows) / max(1, sum(r["tool_calls"] for r in rows)),
         "redundant_call_rate": sum(r["redundant_calls"] for r in rows) / max(1, sum(r["tool_calls"] for r in rows)),
-        "recovery_rate": (recovered / faulted) if faulted else 0.0,
+        "injection_effectiveness": (delivered / attempted) if attempted else float("nan"),
+        "recovery_rate": (recovered / delivered) if delivered else 0.0,
         "avg_turns": sum(r["assistant_turns"] for r in rows) / n,
         "avg_tool_calls": sum(r["tool_calls"] for r in rows) / n,
         "avg_prompt_tokens": sum(r["prompt_tokens"] for r in rows) / n,

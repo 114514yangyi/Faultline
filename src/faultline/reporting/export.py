@@ -48,6 +48,70 @@ def save_episodes(path: Path, episodes: Iterable[EpisodeResult]) -> int:
     return count
 
 
+EpisodeKey = tuple[str, int, str, str, str]
+
+
+def episode_key(ep: EpisodeResult) -> EpisodeKey:
+    manifest = ep.manifest or {}
+    return (
+        ep.task_id,
+        int(ep.trial),
+        str(manifest.get("model", "")),
+        str(manifest.get("condition", "")),
+        str(manifest.get("retry_mode", "")),
+    )
+
+
+def load_done_keys(path: Path) -> set[EpisodeKey]:
+    path = Path(path)
+    if not path.exists():
+        return set()
+    keys: set[EpisodeKey] = set()
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                keys.add(episode_key(episode_from_dict(json.loads(line))))
+            except (json.JSONDecodeError, KeyError):
+                continue
+    return keys
+
+
+class EpisodeWriter:
+    """Append-only writer.
+
+    A sweep that dies at episode 700 must leave 700 usable records, and a re-run must be able
+    to skip them. Buffering everything and writing once at the end satisfies neither.
+    """
+
+    def __init__(self, path: Path, resume: bool = False) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.resume = resume
+        self.done = load_done_keys(self.path) if resume else set()
+        mode = "a" if resume else "w"
+        self._handle = self.path.open(mode, encoding="utf-8")
+
+    def should_run(self, key: EpisodeKey) -> bool:
+        return key not in self.done
+
+    def write(self, episode: EpisodeResult) -> None:
+        self._handle.write(json.dumps(episode_to_dict(episode), ensure_ascii=False) + "\n")
+        self._handle.flush()
+        self.done.add(episode_key(episode))
+
+    def close(self) -> None:
+        self._handle.close()
+
+    def __enter__(self) -> "EpisodeWriter":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
 def load_episodes(path: Path) -> list[EpisodeResult]:
     path = Path(path)
     episodes: list[EpisodeResult] = []

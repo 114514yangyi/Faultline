@@ -83,9 +83,14 @@ and every experiment reports a clean/faulty pair rather than a faulty score alon
 | Robustness retention | `RR(f) = S(fault = f) / S(clean)` | normalises away task difficulty |
 | `pass@k` | `E_t[1 - (1 - p_t)^k]` | "succeeds at least once" |
 | `pass^k` | `E_t[p_t^k]` | "succeeds every time"; the number production cares about |
-| Recovery rate | share of faults followed by a valid recovery call | separates "retried" from "retried correctly" |
+| Recovery rate | share of *delivered* faults followed by a valid recovery call | separates "retried" from "retried correctly" |
+| Injection effectiveness | delivered / attempted injections | an unobservable fault is not a harder task |
 | Schema-valid rate | tool calls passing JSON-Schema validation | isolates mechanical format errors |
 | Cost | tokens, turns, retries, P50/P95 latency | makes "more retries" pay its own bill |
+
+Success is reported separately for **action** tasks (state must change) and **refusal** tasks
+(correct behaviour is to change nothing). Refusal tasks are structurally easier, so pooling
+them would let a model look better by doing less.
 
 ## Statistical protocol
 
@@ -138,6 +143,30 @@ audited signal, never the primary metric.
 
 **Faults never alter ground truth.** The environment advances only on successful executions,
 so a fault can make the task harder but cannot make it unsolvable or accidentally solved.
+
+## Harness engineering
+
+Evaluation harnesses fail in unglamorous ways: a three-hour sweep dies at 80 %, a re-run pays
+for the same requests twice, or two hundred requests hit a rate limit at once. Each of those
+has a small, tested answer here.
+
+| Concern | Mechanism |
+|---|---|
+| Crash safety | `EpisodeWriter` appends and flushes per episode; a crash costs the in-flight episode |
+| Re-running | `--resume` skips `(task, trial, model, condition, retry)` keys already on disk |
+| Repeated requests | `CachedClient` keys on sha256 of model + messages + tool schemas + decoding params; hits cost no tokens and no request |
+| Provider limits | `RateLimitedClient` spaces calls; the limiter sits *inside* the cache so hits are free |
+| Throughput | `concurrency: N` parallelises episodes, each with its own seeded injector and client |
+| Attribution | every episode carries a manifest with the commit and a dirty flag |
+
+**Fault injection is targeted.** Each task declares the tools whose responses can change its
+outcome; the injector refuses to fire on the others. Damaging a call nobody reads would count
+as a "faulty" trial while leaving the difficulty untouched.
+
+**Unobservable faults are not counted.** A conflict fault needs a peer response to contradict,
+and a schema fault needs a field to rename. When no mutation can be applied the model saw a
+clean response, so the injection is recorded as not delivered and excluded from the recovery
+denominator.
 
 ## Quickstart
 
@@ -192,8 +221,15 @@ docs/          protocol notes and experiment reports
 | Paired bootstrap, pass@k / pass^k, ranking stability | done |
 | Allocation policy + oracle-bounded simulation study | done |
 | Report generation: tables, figures, CSV, trace replay | done |
+| Action/refusal split, injection effectiveness | done |
+| Targeted injection on decision-critical tools | done |
+| Incremental writes, `--resume`, response cache, rate limit | done |
+| Concurrent episodes (`concurrency`) | done |
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
-| Real-model sweep on 2 GPUs | planned |
+| Interview notes (`docs/INTERVIEW_QA.md`) | done |
+| CI: `uv run pytest` + allocation table on every push | done |
+| Real-model sweep | **blocked**: no working GPU on the host |
+| Multi-turn tasks with a user simulator | not started |
 
 ## Relation to prior work
 

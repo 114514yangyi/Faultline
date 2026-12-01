@@ -102,6 +102,7 @@ class InjectedFault:
     tool: str
     call_index: int
     detail: Mapping[str, Any]
+    applied: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,6 +110,7 @@ class InjectedFault:
             "kind": self.spec.kind,
             "tool": self.tool,
             "call_index": self.call_index,
+            "applied": self.applied,
             "detail": dict(self.detail),
         }
 
@@ -122,12 +124,14 @@ class FaultInjector:
         task_id: str = "",
         trial: int = 0,
         kinds: Mapping[FaultClass, Iterable[str]] | None = None,
+        eligible_tools: Iterable[str] | None = None,
     ) -> None:
         self.classes = tuple(FaultClass(c) for c in classes)
         self.rate = rate
         self.seed = seed
         self.task_id = task_id
         self.trial = trial
+        self.eligible_tools = set(eligible_tools) if eligible_tools else None
         self._rng = random.Random(derive_seed(seed, task_id, trial))
         self._kinds: dict[FaultClass, tuple[str, ...]] = {
             cls: tuple((kinds or {}).get(cls, KINDS[cls])) for cls in self.classes
@@ -139,6 +143,9 @@ class FaultInjector:
 
     def decide(self, tool: str, call_index: int) -> FaultSpec | None:
         if not self.classes or self.rate <= 0.0:
+            return None
+        # Only the tools whose responses can change the outcome are worth damaging.
+        if self.eligible_tools is not None and tool not in self.eligible_tools:
             return None
         if self._rng.random() >= self.rate:
             return None
@@ -164,7 +171,10 @@ class FaultInjector:
     ) -> tuple[dict[str, Any], InjectedFault]:
         mutated, detail = self._mutate(spec, tool, copy.deepcopy(dict(observation)))
         self._remember(tool, observation)
-        return mutated, InjectedFault(spec=spec, tool=tool, call_index=call_index, detail=detail)
+        # A mutator that could not find a field to damage returns a note instead of a change;
+        # the model saw a clean response, so the injection must not count as delivered.
+        applied = "note" not in detail
+        return mutated, InjectedFault(spec=spec, tool=tool, call_index=call_index, detail=detail, applied=applied)
 
     def remember(self, tool: str, observation: Mapping[str, Any]) -> None:
         self._remember(tool, observation)
@@ -273,8 +283,12 @@ def make_injector(
     seed: int = 0,
     task_id: str = "",
     trial: int = 0,
+    eligible_tools: Iterable[str] | None = None,
 ) -> FaultInjector:
     from .taxonomy import parse_condition
 
     classes, rate = parse_condition(condition)
-    return FaultInjector(classes=classes, rate=rate, seed=seed, task_id=task_id, trial=trial)
+    return FaultInjector(
+        classes=classes, rate=rate, seed=seed, task_id=task_id, trial=trial,
+        eligible_tools=eligible_tools,
+    )

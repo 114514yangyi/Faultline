@@ -123,7 +123,7 @@ def main() -> None:
             for task_id in plans:
                 task = get_task(task_id)
                 for trial in range(args.trials):
-                    injector = make_injector(condition, seed=7, task_id=task.id, trial=trial)
+                    injector = make_injector(condition, seed=7, task_id=task.id, trial=trial, eligible_tools=task.eligible_tools)
                     manifest = build_manifest(
                         run_id=f"{model_name}-{condition}",
                         model=model_name,

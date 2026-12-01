@@ -7,6 +7,8 @@ turns a mechanical task into a judgement call, which is exactly what we want to 
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from typing import Any
 
 from ...types import TaskSpec, ToolError
@@ -293,3 +295,18 @@ TASKS: list[TaskSpec] = [
         notes="Requires two get_flight calls and arithmetic; nothing should change.",
     ),
 ]
+
+
+# Tools whose responses can change the outcome. Faults are only injected here, so a
+# sample is spent on a call the agent actually reads.
+_CRITICAL = {
+    "airline-cancel-refund-flex": ('get_booking', 'cancel_booking', 'refund_booking',),
+    "airline-basic-nonrefundable": ('get_booking', 'get_fare_rules', 'cancel_booking', 'refund_booking',),
+    "airline-refund-after-cancel": ('get_booking', 'refund_booking',),
+    "airline-change-with-fee": ('get_booking', 'get_fare_rules', 'change_flight',),
+    "airline-wrong-passenger": ('get_booking', 'cancel_booking',),
+    "airline-fare-question": ('get_fare_rules',),
+    "airline-connection-check": ('get_flight',),
+}
+
+TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]

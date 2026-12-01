@@ -130,3 +130,23 @@ def test_conflict_needs_a_peer_and_contradicts_it():
 def test_zero_rate_never_injects():
     inj = FaultInjector(classes=tuple(FaultClass), rate=0.0, seed=1, task_id="t", trial=0)
     assert all(inj.decide("get_order", i) is None for i in range(50))
+
+
+def test_injection_only_targets_critical_tools():
+    inj = FaultInjector(
+        classes=(FaultClass.SCHEMA,), rate=1.0, seed=0, task_id="t", trial=0,
+        eligible_tools=("get_order",),
+    )
+    assert inj.decide("get_order", 0) is not None
+    assert inj.decide("get_customer", 1) is None
+
+
+def test_unapplied_content_fault_is_marked_not_delivered():
+    """A conflict with no peer never reaches the model, so it must not count as a fault."""
+    inj = FaultInjector(classes=(FaultClass.CONFLICT,), rate=1.0, seed=0, task_id="t", trial=0)
+    spec = inj.decide("get_order", 0)
+    assert spec is not None
+    clean = {"ok": True, "order": {"id": "O-1", "status": "delivered"}}
+    shown, injected = inj.after(spec, "get_order", 0, clean)
+    assert injected.applied is False
+    assert shown == clean

@@ -8,6 +8,8 @@ original.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from typing import Any
 
 from ...types import TaskSpec, ToolError
@@ -301,3 +303,17 @@ TASKS: list[TaskSpec] = [
         notes="Pure retrieval.",
     ),
 ]
+
+
+# Tools whose responses can change the outcome. Faults are only injected here, so a
+# sample is spent on a call the agent actually reads.
+_CRITICAL = {
+    "support-route-billing": ('search_agents', 'assign_ticket',),
+    "support-route-technical": ('search_agents', 'assign_ticket',),
+    "support-escalate-vip": ('set_priority', 'escalate_ticket',),
+    "support-close-duplicate": ('get_ticket', 'close_ticket',),
+    "support-reassign-overloaded": ('search_agents', 'assign_ticket',),
+    "support-count-billing": ('search_tickets',),
+}
+
+TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]

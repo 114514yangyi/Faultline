@@ -30,6 +30,16 @@ def _mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else float("nan")
 
 
+def task_kind(task_id: str) -> str:
+    """`action` tasks must change state; `refusal` tasks are correct when nothing changes."""
+    from ..tasks import get_task
+
+    try:
+        return get_task(task_id).kind
+    except KeyError:
+        return "unknown"
+
+
 def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed: int = 0) -> list[dict]:
     index = index_episodes(episodes)
     clean_by_model: dict[str, dict[str, float]] = {}
@@ -42,11 +52,12 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
         task_means = [_mean(v) for v in per_task.values()]
         ci = bootstrap_ci(task_means, seed=seed)
         episodes_in_group = [e for e in episodes if group_key(e) == (model, condition)]
-        faulted = sum(c.faulted for e in episodes_in_group for c in e.calls)
+        attempted = sum(c.faulted for e in episodes_in_group for c in e.calls)
+        delivered = sum(c.fault_applied for e in episodes_in_group for c in e.calls)
         recovered = 0
         for e in episodes_in_group:
             for i, call in enumerate(e.calls):
-                if call.faulted and any(
+                if call.fault_applied and any(
                     later.tool == call.tool and later.ok and not later.faulted
                     for later in e.calls[i + 1:]
                 ):
@@ -74,10 +85,42 @@ def condition_table(episodes: list[EpisodeResult], baseline: str = "clean", seed
                 "ci_low": ci["ci_low"],
                 "ci_high": ci["ci_high"],
                 "retention": retention,
-                "faults": faulted,
-                "recovery": (recovered / faulted) if faulted else float("nan"),
+                "faults": attempted,
+                "delivered": delivered,
+                "eff": (delivered / attempted) if attempted else float("nan"),
+                "recovery": (recovered / delivered) if delivered else float("nan"),
                 "avg_tokens": _mean([float(t) for t in tokens]),
                 "p95_ms": latency[min(len(latency) - 1, int(len(latency) * 0.95))] if latency else float("nan"),
+            }
+        )
+    return rows
+
+
+def kind_table(episodes: list[EpisodeResult], seed: int = 0) -> list[dict]:
+    """Success split by task kind.
+
+    Refusal tasks succeed when the agent does nothing, so they are easier than action tasks.
+    Pooling them hides that: a model can look better by refusing more, and a fault can look
+    harmless because half the set was never supposed to change anything.
+    """
+    grouped: dict[tuple[str, str, str], dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
+    for ep in episodes:
+        model, condition = group_key(ep)
+        grouped[(model, condition, task_kind(ep.task_id))][ep.task_id].append(int(ep.success))
+
+    rows: list[dict] = []
+    for (model, condition, kind), per_task in sorted(grouped.items()):
+        task_means = [_mean(v) for v in per_task.values()]
+        ci = bootstrap_ci(task_means, seed=seed)
+        rows.append(
+            {
+                "model": model,
+                "condition": condition,
+                "kind": kind,
+                "tasks": len(per_task),
+                "success": ci["mean"],
+                "ci_low": ci["ci_low"],
+                "ci_high": ci["ci_high"],
             }
         )
     return rows

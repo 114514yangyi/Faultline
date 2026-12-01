@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..runner.scoring import episode_metrics
+from .tables import task_kind
 from ..types import EpisodeResult
 
 
@@ -17,6 +18,7 @@ def episode_rows(episodes: list[EpisodeResult]) -> list[dict[str, Any]]:
             {
                 "model": manifest.get("model", ""),
                 "condition": manifest.get("condition", "clean"),
+                "kind": task_kind(episode.task_id),
                 "retry_mode": manifest.get("retry_mode", ""),
                 "seed": manifest.get("seed", ""),
             }

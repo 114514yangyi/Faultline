@@ -20,6 +20,7 @@ class Completion:
     completion_tokens: int = 0
     latency_ms: float = 0.0
     raw: dict[str, Any] | None = None
+    cached: bool = False
 
 
 class ChatClient(Protocol):
