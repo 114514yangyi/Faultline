@@ -6,8 +6,10 @@ FaultLine measures how much capability a tool-using agent loses when tools start
 failing — and reports every number with a confidence interval instead of a single
 averaged score.
 
-> Status: **early development**. The design, metrics and protocol below are fixed;
-> the runner and task set are being implemented. No benchmark results are claimed yet.
+> Status: **early development**. The design, metrics and protocol below are fixed.
+> A 20-task pilot on `glm-4.5-flash` reports the first real-model numbers in
+> [Results](#results); the dataset is small, so treat every figure as a pilot
+> measurement with a wide interval.
 
 ---
 
@@ -95,6 +97,54 @@ and every experiment reports a clean/faulty pair rather than a faulty score alon
   are not independent samples.
 - Model comparison uses **paired** differences on the same task set; 10 000 resamples, 95 % CI.
 - A ranking is only claimed when the CI of the paired difference excludes zero.
+## Results
+
+*Pilot: `glm-4.5-flash` over its OpenAI-compatible API, 20 tasks × 3 trials × 5 conditions
+(clean + each fault class at rate 0.3) = 300 episodes, `seed=0`, `temperature=0`, retry
+disabled, graded with the current state + answer-evidence checks. Every episode is stored
+with its full trace, so all numbers below are re-computable offline:
+`python experiments/metrics_from_disk.py experiments/before_fix/*/episodes.jsonl`
+(the traces are not in git; the re-scoring scripts are).*
+
+| Condition | Success | 95 % CI (task bootstrap) |
+|---|---:|---|
+| clean | 0.850 | [0.717, 0.967] |
+| conflict:0.3 | 0.867 | [0.717, 1.000] |
+| schema:0.3 | 0.883 | [0.750, 0.983] |
+| semantic:0.3 | 0.817 | [0.667, 0.950] |
+| transport:0.3 | 0.767 | [0.650, 0.883] |
+
+| Fault class | Retention RR(f) | 95 % CI |
+|---|---:|---|
+| conflict:0.3 | 1.020 | [0.920, 1.133] |
+| schema:0.3 | 1.039 | [0.962, 1.128] |
+| semantic:0.3 | 0.961 | [0.864, 1.059] |
+| transport:0.3 | 0.902 | [0.815, 1.000] |
+
+Clean condition: `pass@3 = 0.939`, `pass^3 = 0.772`.
+
+What the pilot already shows:
+
+1. **Content faults barely hurt this model.** Schema / semantic / conflict retention sits
+   at 0.96–1.04, indistinguishable from clean at this sample size. The model reads schemas
+   and cross-checks tools well enough that malformed or contradictory payloads do not
+   change its success rate.
+2. **Transport is the only fault class that bites.** Retention 0.902, success 8.3 points
+   below clean, and the CI excludes a full recovery. The failures are not retry exhaustion:
+   with retry disabled the model answers with a hallucination or gives up instead of
+   retrying or saying it cannot confirm.
+3. **The scoring rule matters as much as the model.** Re-grading the same 300 episodes
+   with the stricter current rules flips 3 episodes PASS→FAIL, all in the transport
+   condition, lowering its score 5 points (0.817 → 0.767). The old rules ("state unchanged
+   ⇒ pass") were blind to exactly the behaviours transport faults hide: a blocked
+   cross-customer refund attempt (privilege escalation), an invented ticket count
+   ("0 billing tickets" where the answer is 2), and a silent give-up after a timeout.
+   Case notes: `experiments/comparison.md`.
+
+With 20 tasks the intervals are wide — these numbers are a pilot, not a leaderboard entry.
+The gap to close is scale: more tasks per domain and more trials per task, which is what
+the planned multi-GPU sweep is for.
+
 ## Allocation policy: what the simulation actually shows
 
 Repeating every task the same number of times is the default, and the obvious alternative is
@@ -250,6 +300,7 @@ docs/          protocol notes and experiment reports
 | Report generation: tables, figures, CSV, trace replay | done |
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
 | Product agent: chat service, self-check gate, session export | done |
+| Real-model pilot sweep (glm-4.5-flash, 300 episodes) | done |
 | Real-model sweep on 2 GPUs | planned |
 
 ## Relation to prior work
