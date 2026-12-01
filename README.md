@@ -174,14 +174,20 @@ product: FastAPI + SQLite + an embedded chat page, started with `python -m fault
 - **Same tools, same world.** The retail / airline / support domains reuse the benchmark's
   tool registry, environments and initial states, so the exact tools a model is graded on
   are the ones the product agent calls.
-- **Self-check gate (the innovation).** Before an answer reaches the user it must pass the
-  benchmark's evidence rules applied live: every mutation must be grounded in a fresh read
-  of the same entity (`read_before_mutation`), the answer must not claim success the state
-  does not show (`claim_matches_state`), and it must be a real answer (`answer_present`).
+- **Self-check gate as declarative policy (the innovation).** Every answer must pass the
+  domain's rule table before it reaches the user; a shared engine applies the rules, so
+  adding a rule is a config change, not a code change. Six data-driven rules:
+  `read_before_mutation` — a mutation is only allowed after a fresh read of the same
+  entity; `claim_matches_state` — success claims must match environment state;
+  `amount_matches_state` — every dollar figure in the answer must match the environment;
+  `no_cross_customer` — the trace must never touch another customer's entities;
+  `policy_stated_correctly` — restated policies (refund window, fare classes, team routing)
+  must match tool-returned facts; `answer_present` — the answer must be a real answer.
   A blocked answer gets one corrective round in which the model sees why it was blocked.
 - **Eval-in-the-loop.** Every session exports to the benchmark's episode format
-  (`POST /api/sessions/{id}/export`), so FaultLine can grade the product agent offline with
-  the exact same rules that gated it live — no separate evaluation harness.
+  (`POST /api/sessions/{id}/export`), and a review CLI re-grades all production sessions
+  with the *current* rule set — a tightened rule shows up as live pass/fail flips, so the
+  product is graded by its own benchmark on real traffic, not a separate harness.
 - **Production touches.** Bounded retry on transport faults, the environment clock injected
   into the system prompt, per-user API keys, and one private world state per session.
 
@@ -192,7 +198,21 @@ OPENAI_API_KEY=... python -m faultline.agent   # serves http://127.0.0.1:8000
 
 `POST /api/users` creates a user and returns an API key; the session routes take it as
 `X-API-Key`. `GET /api/domains`, `POST /api/sessions`, `POST|GET /api/sessions/{id}/messages`,
-`POST /api/sessions/{id}/export`.
+`POST /api/sessions/{id}/export`, `GET /api/review`.
+
+### Online evaluation: the product takes its own benchmark every day
+
+`python -m faultline.agent.review --db agent.db --out experiments/agent_review` re-grades
+every stored session with the current rules and writes `REVIEW.md`, `review.csv` and
+`episodes.jsonl` (benchmark format). Point a scheduler at it so rule changes are validated
+against production traffic:
+
+```bash
+# cron (Linux/macOS): every night at 02:30
+30 2 * * * cd /path/to/Faultline && uv run --locked python -m faultline.agent.review \
+  --db agent.db --out experiments/agent_review
+# Windows Task Scheduler: same command with the full path to python.exe
+```
 
 ## Repository layout
 

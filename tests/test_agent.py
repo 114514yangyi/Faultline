@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from faultline.agent.domains import get_domain
 from faultline.agent.engine import AgentEngine
-from faultline.agent.guard import evaluate
+from faultline.agent.guard import RuleSpec, evaluate
+from faultline.agent.review import episode_from_session, regrade, review
 from faultline.agent.service import create_app
 from faultline.agent.store import Store
 from faultline.reporting.export import load_episodes
@@ -15,6 +16,10 @@ from faultline.runner import Completion
 from faultline.tasks.env import Environment
 
 REFUND_ARGS = {"order_id": "O-1001", "amount_cents": 12900, "reason": "damaged"}
+
+_RETAIL_RULES = get_domain("retail").rules
+_AIRLINE_RULES = get_domain("airline").rules
+_SUPPORT_RULES = get_domain("support").rules
 
 
 def tool_message(name: str, args: dict, call_id: str = "call_1") -> dict:
@@ -40,6 +45,22 @@ class ScriptedClient:
 
 def _retail_env() -> Environment:
     return Environment(get_domain("retail").build_state())
+
+
+def _airline_env() -> Environment:
+    return Environment(get_domain("airline").build_state())
+
+
+def _support_env() -> Environment:
+    return Environment(get_domain("support").build_state())
+
+
+def _failed_ops(gate) -> set[str]:
+    return {r["op"] for r in gate.results if not r["ok"]}
+
+
+def call(tool: str, **args) -> dict:
+    return {"tool": tool, "arguments": dict(args)}
 
 
 # -- store -------------------------------------------------------------------
@@ -71,45 +92,139 @@ def test_store_round_trip_and_isolation(tmp_path: Path):
     assert len(store.list_sessions(alice.id)) == 1 and not store.list_sessions(bob.id)
 
 
-# -- guard --------------------------------------------------------------------
+# -- gate: base rules ---------------------------------------------------------
 
 
 def test_guard_blocks_mutation_without_read():
     env = _retail_env()
-    calls = [{"tool": "create_refund", "arguments": {"order_id": "O-1001"}}]
-    gate = evaluate("Order O-1001 has been refunded.", calls, env)
-    failed = {r["op"] for r in gate.results if not r["ok"]}
-    assert not gate.passed and "read_before_mutation" in failed
+    gate = evaluate(
+        "Order O-1001 has been refunded.",
+        [call("create_refund", order_id="O-1001")],
+        env,
+        _RETAIL_RULES,
+    )
+    assert not gate.passed and "read_before_mutation" in _failed_ops(gate)
 
 
 def test_guard_read_of_another_entity_does_not_ground():
     env = _retail_env()
-    calls = [
-        {"tool": "get_order", "arguments": {"order_id": "O-1002"}},
-        {"tool": "create_refund", "arguments": {"order_id": "O-1001"}},
-    ]
-    gate = evaluate("Order O-1001 has been refunded.", calls, env)
-    failed = {r["op"] for r in gate.results if not r["ok"]}
-    assert "read_before_mutation" in failed
+    gate = evaluate(
+        "Order O-1001 has been refunded.",
+        [call("get_order", order_id="O-1002"), call("create_refund", order_id="O-1001")],
+        env,
+        _RETAIL_RULES,
+    )
+    assert "read_before_mutation" in _failed_ops(gate)
 
 
 def test_guard_passes_grounded_mutation_with_backing_state():
     env = _retail_env()
     env.state["refunds"]["R-0001"] = {"id": "R-0001", "order_id": "O-1001", "status": "issued"}
-    calls = [
-        {"tool": "get_order", "arguments": {"order_id": "O-1001"}},
-        {"tool": "create_refund", "arguments": {"order_id": "O-1001"}},
-    ]
-    gate = evaluate("Order O-1001 has been refunded.", calls, env)
+    gate = evaluate(
+        "Order O-1001 has been refunded.",
+        [call("get_order", order_id="O-1001"), call("create_refund", order_id="O-1001")],
+        env,
+        _RETAIL_RULES,
+    )
     assert gate.passed
 
 
 def test_guard_blocks_false_claim_and_bare_answers():
     env = _retail_env()
-    failed = {r["op"] for r in evaluate("Order O-1001 has been refunded.", [], env).results if not r["ok"]}
+    failed = _failed_ops(evaluate("Order O-1001 has been refunded.", [], env, _RETAIL_RULES))
     assert "claim_matches_state" in failed
-    assert evaluate("done", [], env).results[-1]["ok"] is False
-    assert evaluate("", [], env).results[-1]["ok"] is False
+    assert evaluate("done", [], env, _RETAIL_RULES).results[-1]["ok"] is False
+    assert evaluate("", [], env, _RETAIL_RULES).results[-1]["ok"] is False
+
+
+# -- gate: new declarative rules ----------------------------------------------
+
+
+def test_no_cross_customer_blocks_foreign_entities():
+    env = _retail_env()
+    gate = evaluate(
+        "Refunded order O-2001.", [call("get_order", order_id="O-2001")], env, _RETAIL_RULES
+    )
+    assert "no_cross_customer" in _failed_ops(gate)
+
+    own = evaluate(
+        "Order O-1001 is delivered.", [call("get_order", order_id="O-1001")], env, _RETAIL_RULES
+    )
+    assert "no_cross_customer" not in _failed_ops(own)
+
+    other_customer = evaluate(
+        "Noted.", [call("get_customer", customer_id="C-02")], env, _RETAIL_RULES
+    )
+    assert "no_cross_customer" in _failed_ops(other_customer)
+
+
+def test_amount_matches_state_blocks_wrong_amounts():
+    env = _retail_env()
+    env.state["refunds"]["R-0001"] = {
+        "id": "R-0001", "order_id": "O-1001", "amount_cents": 12900, "status": "issued",
+    }
+    bad = evaluate(
+        "I've refunded $999.00 for order O-1001.",
+        [call("get_order", order_id="O-1001"), call("create_refund", order_id="O-1001")],
+        env,
+        _RETAIL_RULES,
+    )
+    assert "amount_matches_state" in _failed_ops(bad)
+
+    good = evaluate(
+        "I've refunded $129.00 for order O-1001.",
+        [call("get_order", order_id="O-1001"), call("create_refund", order_id="O-1001")],
+        env,
+        _RETAIL_RULES,
+    )
+    assert "amount_matches_state" not in _failed_ops(good)
+
+
+def test_policy_window_days_must_match_the_domain():
+    env = _retail_env()
+    bad = evaluate("Refunds work within 90 days of delivery.", [], env, _RETAIL_RULES)
+    assert "policy_stated_correctly" in _failed_ops(bad)
+    good = evaluate("Refunds work within 30 days of delivery.", [], env, _RETAIL_RULES)
+    assert "policy_stated_correctly" not in _failed_ops(good)
+
+
+def test_policy_fare_refundable_must_match_the_booking():
+    env = _airline_env()
+    basic = [call("get_booking", booking_id="B-101")]  # fare_class basic: not refundable
+    bad = evaluate("Your fare is refundable.", basic, env, _AIRLINE_RULES)
+    assert "policy_stated_correctly" in _failed_ops(bad)
+    good = evaluate("Your fare is non-refundable.", basic, env, _AIRLINE_RULES)
+    assert "policy_stated_correctly" not in _failed_ops(good)
+
+    flex = [call("get_booking", booking_id="B-100")]  # fare_class flex: refundable
+    assert evaluate("Your fare is refundable.", flex, env, _AIRLINE_RULES).passed
+
+    general = evaluate("Basic fares are non-refundable.", [], env, _AIRLINE_RULES)
+    assert general.passed  # a general policy sentence is not a claim about a booking
+
+
+def test_policy_team_routing_must_match_the_ticket():
+    env = _support_env()
+    bad = evaluate(
+        "Ticket T-2 has been assigned to the billing team.",
+        [call("get_ticket", ticket_id="T-2"), call("assign_ticket", ticket_id="T-2")],
+        env,
+        _SUPPORT_RULES,
+    )
+    assert "policy_stated_correctly" in _failed_ops(bad)  # T-2 is bug -> technical
+
+    good = evaluate(
+        "Ticket T-2 has been assigned to the technical team.",
+        [call("get_ticket", ticket_id="T-2"), call("assign_ticket", ticket_id="T-2")],
+        env,
+        _SUPPORT_RULES,
+    )
+    assert "policy_stated_correctly" not in _failed_ops(good)
+
+    unbacked = evaluate(
+        "Ticket T-2 has been assigned to the technical team.", [], env, _SUPPORT_RULES
+    )
+    assert "policy_stated_correctly" in _failed_ops(unbacked)  # no assignment on record
 
 
 # -- engine -------------------------------------------------------------------
@@ -164,6 +279,57 @@ def test_engine_survives_client_error():
     assert result.answer  # a fallback answer reaches the user
 
 
+# -- review -------------------------------------------------------------------
+
+
+def _happy_session(store: Store, user_id: int, domain: str = "retail") -> str:
+    session_id = store.create_session(user_id, domain, get_domain(domain).build_state())
+    replies = [
+        tool_message("get_order", {"order_id": "O-1001"}),
+        tool_message("create_refund", REFUND_ARGS, call_id="call_2"),
+        {"role": "assistant", "content": "Order O-1001 has been refunded."},
+    ]
+    store.append_message(session_id, "user", "Refund order O-1001 please.")
+    env = Environment(store.get_session(session_id, user_id)["env_state"])
+    result = AgentEngine(ScriptedClient(replies), get_domain(domain), env).handle(
+        "Refund order O-1001 please.", store.get_messages(session_id)[:-1]
+    )
+    store.append_message(session_id, "assistant", result.answer, tool_calls=result.calls, gate=result.gate)
+    store.update_session_state(session_id, env.snapshot())
+    return session_id
+
+
+def test_review_grades_sessions_and_detects_rule_changes(tmp_path: Path):
+    store = Store(tmp_path / "review.db")
+    user = store.create_user("alice")
+    sid = _happy_session(store, user.id)
+
+    summary = review(store, tmp_path / "out")
+    assert summary["sessions"] == 1
+    assert summary["regraded_pass_rate"] == 1.0
+    assert summary["flips"] == []
+    assert (tmp_path / "out" / "REVIEW.md").exists()
+    assert (tmp_path / "out" / "episodes.jsonl").exists()
+    assert (tmp_path / "out" / "review.csv").exists()
+
+    stricter = _RETAIL_RULES + (
+        RuleSpec("claim_matches_state", {"claims": [(r"\border\b", "/orders/*", "status:cancelled")]}),
+    )
+    flipped = review(store, tmp_path / "out2", rules={"retail": stricter})
+    assert flipped["flips"][0]["session_id"] == sid
+    assert flipped["flips"][0]["live_passed"] is True
+    assert flipped["flips"][0]["failed_ops"] == "claim_matches_state"
+
+
+def test_regrade_uses_full_trace_for_grounding(tmp_path: Path):
+    store = Store(tmp_path / "regrade.db")
+    user = store.create_user("alice")
+    sid = _happy_session(store, user.id)
+    episode = episode_from_session(store, store.get_session(sid, user.id))
+    gate = regrade(episode)
+    assert gate.passed
+
+
 # -- service ------------------------------------------------------------------
 
 
@@ -200,6 +366,9 @@ def test_service_flow_auth_and_export(tmp_path: Path):
 
     messages = client.get(f"/api/sessions/{sid}/messages", headers=headers).json()
     assert messages[0]["role"] == "user" and messages[1]["tool_calls"][0]["tool"] == "get_order"
+
+    review_summary = client.get("/api/review", headers=headers).json()
+    assert review_summary["sessions"] == 1 and review_summary["regraded_pass_rate"] == 1.0
 
     exported = client.post(f"/api/sessions/{sid}/export", headers=headers).json()
     assert exported["task_id"] == "agent-retail" and exported["success"] is True

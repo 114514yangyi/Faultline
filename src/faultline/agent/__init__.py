@@ -7,8 +7,7 @@ calls, and the check vocabulary that grades episodes also gates answers at runti
 
 from .domains import DOMAINS, DomainConfig, get_domain
 from .engine import AgentEngine, TurnResult
-from .guard import GateResult, evaluate
-from .service import create_app
+from .guard import GateResult, RuleSpec, evaluate
 from .store import Store, User
 
 __all__ = [
@@ -18,8 +17,18 @@ __all__ = [
     "AgentEngine",
     "TurnResult",
     "GateResult",
+    "RuleSpec",
     "evaluate",
     "create_app",
     "Store",
     "User",
 ]
+
+
+def __getattr__(name: str):
+    # Lazy: importing the service pulls in FastAPI, which review runs should not need.
+    if name == "create_app":
+        from .service import create_app
+
+        return create_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

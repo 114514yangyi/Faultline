@@ -24,6 +24,7 @@ from ..runner import ChatClient, OpenAIChatClient, RetryPolicy
 from ..tasks.env import Environment
 from .domains import DOMAINS, get_domain
 from .engine import AgentEngine
+from .review import episode_from_session, review
 from .store import Store, User
 
 
@@ -123,7 +124,7 @@ def create_app(
 
         store.append_message(session_id, "user", content)
         engine = _engine(session)
-        history = store.get_messages(session_id)
+        history = store.get_messages(session_id)[:-1]  # the current message is user_text
         result = engine.handle(content, history)
         store.append_message(
             session_id,
@@ -154,56 +155,15 @@ def create_app(
         session = store.get_session(session_id, user.id)
         if session is None:
             raise HTTPException(status_code=404, detail="session not found")
-        messages = store.get_messages(session_id)
-        calls = []
-        steps = 0
-        for message in messages:
-            if message["role"] == "assistant":
-                for index, call in enumerate(message["tool_calls"] or []):
-                    calls.append(
-                        {
-                            "step": steps,
-                            "tool": call["tool"],
-                            "arguments": call.get("arguments", {}),
-                            "ok": call.get("ok", False),
-                            "faulted": False,
-                            "fault_kind": None,
-                            "error_code": call.get("error_code"),
-                            "observation": call.get("observation"),
-                            "latency_ms": call.get("latency_ms", 0.0),
-                            "auto_retries": call.get("auto_retries", 0),
-                            "schema_valid": True,
-                        }
-                    )
-            steps += 1
-        gates = [g for m in messages if m.get("gate") for g in m["gate"]]
-        gate_passed = bool(gates) and gates[-1].get("passed", False)
-        return {
-            "task_id": f"agent-{session['domain']}",
-            "trial": 0,
-            "success": gate_passed,
-            "checks": gates[-1].get("results", []) if gates else [],
-            "calls": calls,
-            "messages": [
-                {"role": m["role"], "content": m["content"]}
-                for m in messages
-                if m["role"] in ("user", "assistant")
-            ],
-            "steps": steps,
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "wall_ms": 0.0,
-            "stop_reason": "",
-            "error": None,
-            "final_state": session["env_state"],
-            "manifest": {
-                "model": os.environ.get("FAULTLINE_MODEL", "glm-4.5-flash"),
-                "condition": "production",
-                "retry_mode": "bounded",
-                "session_id": session_id,
-                "initial_state": get_domain(session["domain"]).build_state(),
-            },
-        }
+        episode = episode_from_session(
+            store, session, model_name=os.environ.get("FAULTLINE_MODEL", "glm-4.5-flash")
+        )
+        return episode.to_dict()
+
+    @app.get("/api/review")
+    def review_sessions(user: User = Depends(current_user)) -> dict[str, Any]:
+        """Grade this user's sessions with the current rule set (no files written)."""
+        return review(store, out_dir=None, user_id=user.id)
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
@@ -263,6 +223,7 @@ _INDEX_HTML = """<!doctype html>
   <button onclick="createUser()">新建用户</button>
   <select id="domain"></select>
   <button onclick="newSession()">新会话</button>
+  <button onclick="showReview()">自检报告</button>
   <span id="status" style="font-size:12px; color:#9fb0d8"></span>
 </header>
 <main>
@@ -369,6 +330,16 @@ async function send() {
   }
   $("send").disabled = false;
   listSessions();
+}
+
+async function showReview() {
+  if (!$("key").value) { alert("请先填入 API Key"); return; }
+  const r = await api("/api/review");
+  const flips = (r.flips || []).map((f) =>
+    `${f.session_id} ${f.domain} ${f.live_passed ? "PASS→FAIL" : "FAIL→PASS"} [${f.failed_ops}]`).join("\n");
+  const rules = Object.entries(r.rule_failures || {}).map(([op, n]) => `${op}: ${n}`).join("\n");
+  alert(`会话 ${r.sessions} 个 · 重判通过率 ${(r.regraded_pass_rate * 100).toFixed(1)}%\n\n` +
+    `翻转 ${r.flips.length} 个：\n${flips || "无"}\n\n规则失败统计：\n${rules || "无"}`);
 }
 
 function escapeHtml(s) {

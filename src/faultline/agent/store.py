@@ -131,6 +131,25 @@ class Store:
         )
         return [dict(row) for row in rows]
 
+    def list_all_sessions(self, user_id: int | None = None) -> list[dict[str, Any]]:
+        """Every session with its env_state and owner name, for offline review."""
+        sql = (
+            "SELECT s.id, s.user_id, u.name AS user_name, s.domain, s.env_state,"
+            " s.created_at, s.updated_at"
+            " FROM sessions s JOIN users u ON u.id = s.user_id"
+        )
+        params: tuple = ()
+        if user_id is not None:
+            sql += " WHERE s.user_id = ?"
+            params = (user_id,)
+        sql += " ORDER BY s.updated_at DESC"
+        sessions = []
+        for row in self._fetchall(sql, params):
+            entry = dict(row)
+            entry["env_state"] = json.loads(entry["env_state"])
+            sessions.append(entry)
+        return sessions
+
     # -- messages ------------------------------------------------------------
 
     def append_message(

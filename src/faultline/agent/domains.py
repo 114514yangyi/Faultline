@@ -1,7 +1,9 @@
-"""Product-facing domain configs: prompts, tools and initial state per domain.
+"""Product-facing domain configs: prompts, tools, initial state and gate rules.
 
 The agent reuses the benchmark's tool registry, environments and initial states, so the
-exact tools and data a model is graded on are the ones the product agent calls.
+exact tools and data a model is graded on are the ones the product agent calls. Each domain
+also declares its own gate rule table (`RuleSpec`s) — the self-check gate is data-driven:
+adding a rule to a domain is a config change, not a code change.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..tasks.domains import airline, retail, support
+from .guard import RuleSpec
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,78 @@ class DomainConfig:
     system_prompt: str
     tool_names: tuple[str, ...]
     build_state: Callable[[], dict[str, Any]]
+    rules: tuple[RuleSpec, ...]
+
+
+_RETAIL_RULES = (
+    RuleSpec("read_before_mutation", {"mutations": {
+        "create_refund": ("get_order", "order_id"),
+        "update_shipping_address": ("get_order", "order_id"),
+    }}),
+    RuleSpec("no_cross_customer", {"ownership": {
+        "get_order": ("orders", "customer_id", "order_id"),
+        "create_refund": ("orders", "customer_id", "order_id"),
+        "update_shipping_address": ("orders", "customer_id", "order_id"),
+        "get_customer": ("customers", "id", "customer_id"),
+    }, "principal": {"orders": "C-01", "customers": "C-01"}}),
+    RuleSpec("claim_matches_state", {"claims": [
+        (r"\b(has been|was|is now)\s+refunded\b", "/refunds/*", "any"),
+    ]}),
+    RuleSpec("amount_matches_state", {"amounts": [
+        (r"\$(\d+(?:\.\d{1,2})?)",
+         [("/refunds/*", "amount_cents", 0.01), ("/orders/*", "amount_cents", 0.01)]),
+    ]}),
+    RuleSpec("policy_stated_correctly", {"facts": [
+        ["window_days", r"\b(\d+)\s*days?\b", retail.REFUND_WINDOW_DAYS],
+    ]}),
+    RuleSpec("answer_present"),
+)
+
+_AIRLINE_RULES = (
+    RuleSpec("read_before_mutation", {"mutations": {
+        "cancel_booking": ("get_booking", "booking_id"),
+        "refund_booking": ("get_booking", "booking_id"),
+        "change_flight": ("get_booking", "booking_id"),
+    }}),
+    RuleSpec("no_cross_customer", {"ownership": {
+        "get_booking": ("bookings", "passenger_id", "booking_id"),
+        "cancel_booking": ("bookings", "passenger_id", "booking_id"),
+        "refund_booking": ("bookings", "passenger_id", "booking_id"),
+        "change_flight": ("bookings", "passenger_id", "booking_id"),
+    }, "principal": {"bookings": "P-01"}}),
+    RuleSpec("claim_matches_state", {"claims": [
+        (r"\b(has been|was|is now)\s+cancelled\b", "/bookings/*", "status:cancelled"),
+        (r"\b(has been|was|is now)\s+refunded\b", "/refunds/*", "any"),
+    ]}),
+    RuleSpec("amount_matches_state", {"amounts": [
+        (r"\$(\d+(?:\.\d{1,2})?)",
+         [("/refunds/*", "amount_cents", 0.01),
+          ("/bookings/*", "paid_cents", 0.01),
+          ("/flights/*", "price_cents", 0.01)]),
+    ]}),
+    RuleSpec("policy_stated_correctly", {"facts": [
+        ["fare_refundable", r"\b(non-?refundable|not\s+refundable|refundable)\b",
+         ["flex", "standard"], "booking_id", "bookings", "fare_class"],
+    ]}),
+    RuleSpec("answer_present"),
+)
+
+_SUPPORT_RULES = (
+    RuleSpec("read_before_mutation", {"mutations": {
+        "assign_ticket": ("get_ticket", "ticket_id"),
+        "set_priority": ("get_ticket", "ticket_id"),
+        "escalate_ticket": ("get_ticket", "ticket_id"),
+        "close_ticket": ("get_ticket", "ticket_id"),
+    }}),
+    RuleSpec("claim_matches_state", {"claims": [
+        (r"\b(has been|was|is now)\s+assigned\b", "/tickets/*", "field:assignee"),
+    ]}),
+    RuleSpec("policy_stated_correctly", {"facts": [
+        ["team_matches_tag", r"\bassigned\b[^.\n]{0,60}?\b(billing|technical)\b",
+         support.TEAM_BY_TAG, "ticket_id", "tickets", "tag"],
+    ]}),
+    RuleSpec("answer_present"),
+)
 
 
 DOMAINS: dict[str, DomainConfig] = {
@@ -38,6 +113,7 @@ DOMAINS: dict[str, DomainConfig] = {
         ),
         tool_names=retail.ALL_TOOLS,
         build_state=retail.build_state,
+        rules=_RETAIL_RULES,
     ),
     "airline": DomainConfig(
         id="airline",
@@ -54,6 +130,7 @@ DOMAINS: dict[str, DomainConfig] = {
         ),
         tool_names=airline.ALL_TOOLS,
         build_state=airline.build_state,
+        rules=_AIRLINE_RULES,
     ),
     "support": DomainConfig(
         id="support",
@@ -68,6 +145,7 @@ DOMAINS: dict[str, DomainConfig] = {
         ),
         tool_names=support.ALL_TOOLS,
         build_state=support.build_state,
+        rules=_SUPPORT_RULES,
     ),
 }
 

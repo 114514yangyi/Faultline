@@ -104,7 +104,9 @@ class AgentEngine:
                 # Each gate round judges only the calls made since the last one: an
                 # ungrounded mutation from a blocked round stays on record but must not
                 # fail the corrected answer forever.
-                gate: GateResult = evaluate_gate(answer, result.calls[checked_calls:], self.env)
+                gate: GateResult = evaluate_gate(
+                    answer, result.calls[checked_calls:], self.env, self.domain.rules
+                )
                 checked_calls = len(result.calls)
                 result.gate.append(gate.to_dict())
                 if gate.passed or len(result.gate) > MAX_GATE_ROUNDS:
