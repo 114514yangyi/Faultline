@@ -165,3 +165,19 @@ It is a deliberate choice: the user already said "I want my money back", so a co
 is over-caution, and in a single-turn harness there is no second turn to confirm in. If the
 harness grew a user simulator, the same trajectory would be correct. This is exactly why
 multi-turn support is the next scope item rather than a cosmetic addition.
+
+**Q: Your first real sweep showed every condition scoring identically. Did the injector break?**
+No — `eff` was 0.92 on schema and 1.00 on transport, so the faults were delivered. The model
+was the problem: with a neutral system prompt it asked for confirmation on 8 of 20 tasks, so
+clean success was 0.60 and a fault had almost no room to remove anything. The fix was to state
+in the prompt that the request is already authorised (0.60 → 0.75) and to reword one task that
+invited a blanket refusal. The lesson is the order of diagnosis: verify the *treatment* can
+move the outcome before suspecting the instrument. A harness that silently measures nothing
+looks exactly like a model that is perfectly robust.
+
+**Q: What is `declared_without_action`?**
+The agent says "I will process a full refund" or "the refund will be processed to your
+original payment method" and then ends the turn without calling the write tool. The environment
+is untouched, so the state check fails — and it should. In the first real run, 3 of the 5
+failures were this pattern. A text grader would have accepted all three; this is the single
+clearest argument for state-based scoring that the data produced.
