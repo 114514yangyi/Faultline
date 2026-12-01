@@ -197,16 +197,20 @@ The smoke config writes its report to `experiments/smoke_sweep/report/REPORT.md`
 
 ```
 src/faultline/
-  runner/      agent loop, budgets, trace recording
-  faults/      taxonomy, seeded injector, injection policies
-  tasks/       task specs, tool definitions, state checker
+  adapters/    model adapters (HF / OpenAI-compatible / scripted) with capability flags
+  tasks/       task specs, JSONL task source, tool registry, state checker
+  faults/      taxonomy, seeded injector, targeted injection
+  runner/      agent loop, retry policy, tool sandbox, context budget, cache, rate limit
+  scorers/     state / text / composite scorers
   stats/       bootstrap, retention, pass@k / pass^k, ranking
-  sampling/    uncertainty-guided trial allocation
-  reporting/   manifest, tables, plots, replay
+  sampling/    uncertainty-guided trial allocation + simulation study
+  reporting/   manifest, tables, plots, replay, report
 configs/       experiment configs
-scripts/       setup and one-click reproduction
-docs/          protocol notes and experiment reports
+scripts/       setup, local/API sweeps, one-click reproduction
+docs/          ARCHITECTURE, REPORT, INTERVIEW_REPORT, INTERVIEW_QA, SELFTEST
 ```
+
+Architecture in one page: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Status
 
@@ -225,8 +229,9 @@ docs/          protocol notes and experiment reports
 | Targeted injection on decision-critical tools | done |
 | Incremental writes, `--resume`, response cache, rate limit | done |
 | Concurrent episodes (`concurrency`) | done |
+| Harness layers: adapters, task sources, scorers, sandbox, context budget | done |
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
-| Full report (`docs/REPORT.md`), interview guide (`docs/INTERVIEW_REPORT.md`) and Q&A | done |
+| Full report (`docs/REPORT.md`), architecture (`docs/ARCHITECTURE.md`), interview guides | done |
 | CI: `uv run pytest` + allocation table on every push | done |
 | Real-model sweeps: two models, 42 tasks, 1,092 episodes (`docs/REPORT.md`) | done |
 | Scripted multi-turn (follow-up turns) | done |

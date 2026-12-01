@@ -79,6 +79,7 @@ class TaskSpec:
     read_only: bool = False
     critical_tools: tuple[str, ...] = ()
     follow_ups: tuple[str, ...] = ()
+    text_rules: tuple[dict[str, Any], ...] = ()
     notes: str = ""
 
     @property
@@ -138,6 +139,11 @@ class EpisodeResult:
     error: str | None = None
     final_state: dict[str, Any] = field(default_factory=dict)
     manifest: dict[str, Any] = field(default_factory=dict)
+    score: float = 1.0
+    scorer: str = ""
+    scorer_detail: list[dict[str, Any]] = field(default_factory=list)
+    context_truncations: int = 0
+    tool_timeouts: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -155,4 +161,9 @@ class EpisodeResult:
             "error": self.error,
             "final_state": self.final_state,
             "manifest": self.manifest,
+            "score": self.score,
+            "scorer": self.scorer,
+            "scorer_detail": self.scorer_detail,
+            "context_truncations": self.context_truncations,
+            "tool_timeouts": self.tool_timeouts,
         }

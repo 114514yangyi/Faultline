@@ -34,6 +34,11 @@ def episode_from_dict(data: dict) -> EpisodeResult:
         error=data.get("error"),
         final_state=data.get("final_state", {}),
         manifest=data.get("manifest", {}),
+        score=float(data.get("score", 1.0)),
+        scorer=data.get("scorer", ""),
+        scorer_detail=list(data.get("scorer_detail", [])),
+        context_truncations=int(data.get("context_truncations", 0)),
+        tool_timeouts=int(data.get("tool_timeouts", 0)),
     )
 
 

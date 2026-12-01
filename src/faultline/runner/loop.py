@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..faults.injector import FaultInjector
+from ..scorers import scorer_for
+from .context import ContextBudget
+from .sandbox import ToolSandbox, ToolTimeout
 from ..tasks.env import Environment
 from ..tasks.registry import execute, get_specs, validate
 from ..types import (
@@ -67,6 +70,9 @@ def run_episode(
     max_steps: int | None = None,
     manifest: dict[str, Any] | None = None,
     trial: int = 0,
+    scorer=None,
+    tool_timeout: float = 0.0,
+    context_budget: ContextBudget | None = None,
 ) -> EpisodeResult:
     retry = retry or RetryPolicy()
     injector = injector or FaultInjector()
@@ -79,6 +85,9 @@ def run_episode(
         {"role": "user", "content": task.user_message},
     ]
     follow_ups = list(task.follow_ups)
+    sandbox = ToolSandbox(timeout_s=tool_timeout)
+    truncations = 0
+    timeouts = 0
 
     records: list[ToolCallRecord] = []
     prompt_tokens = 0
@@ -89,6 +98,9 @@ def run_episode(
     call_index = 0
 
     for step in range(steps_limit):
+        if context_budget is not None:
+            messages, trimmed = context_budget.trim(messages)
+            truncations += trimmed
         try:
             completion = client.complete(messages, tools)
         except Exception as exc:  # provider failure must not crash the sweep
@@ -151,7 +163,14 @@ def run_episode(
                 try:
                     if spec is not None and spec.is_pre_execution:
                         injector.before(spec)
-                    observation = execute(env, name, args)
+                    try:
+                        observation = sandbox.run(execute, env, name, args)
+                    except ToolTimeout as exc:
+                        timeouts += 1
+                        observation = {"ok": False, "error": {"type": "tool_timeout", "message": str(exc)}}
+                        error_code = "tool_timeout"
+                        schema_valid = True
+                        break
                     # Remember every clean observation, not only faulted ones: a conflict fault
                     # needs a peer to contradict, and it can only exist if ordinary calls build
                     # that memory.
@@ -207,15 +226,14 @@ def run_episode(
             )
             call_index += 1
 
-    from ..tasks.checks import evaluate_all
-
-    success, check_results = evaluate_all(task.checks, env.snapshot(), env.initial_snapshot())
+    judge = scorer if scorer is not None else scorer_for(task)
+    result = judge.score(task, env.snapshot(), env.initial_snapshot(), messages)
 
     return EpisodeResult(
         task_id=task.id,
         trial=trial,
-        success=success,
-        checks=check_results,
+        success=result.passed,
+        checks=result.detail,
         calls=records,
         messages=messages,
         steps=sum(1 for _ in messages),
@@ -226,6 +244,11 @@ def run_episode(
         error=error,
         final_state=env.snapshot(),
         manifest=manifest or {},
+        score=result.score,
+        scorer=result.scorer,
+        scorer_detail=result.detail,
+        context_truncations=truncations,
+        tool_timeouts=timeouts,
     )
 
 

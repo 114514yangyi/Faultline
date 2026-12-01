@@ -38,6 +38,8 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--no-report", action="store_true")
+    parser.add_argument("--tool-timeout", type=float, default=0.0)
+    parser.add_argument("--context-max-chars", type=int, default=0)
     args = parser.parse_args()
 
     client = LocalClient(args.model, device=args.device, max_new_tokens=args.max_new_tokens)
@@ -56,6 +58,8 @@ def main() -> None:
         resume=args.resume,
         cache=not args.no_cache,
         concurrency=1,  # one GPU, one model instance
+        tool_timeout=args.tool_timeout,
+        context_max_chars=args.context_max_chars,
     )
 
     out = run_sweep(config, client_factory=lambda task_id, trial: client, progress=print)

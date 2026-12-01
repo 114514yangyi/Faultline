@@ -21,6 +21,7 @@ from .faults import make_injector
 from .reporting.export import EpisodeWriter, load_episodes
 from .reporting.manifest import build_manifest, write_manifest
 from .reporting.report import build_report
+from .runner.context import ContextBudget
 from .types import EpisodeResult
 from .runner import ChatClient, OpenAIChatClient, RetryPolicy, run_episode
 from .runner.cache import CachedClient, ResponseCache
@@ -49,6 +50,8 @@ class SweepConfig:
     cache: bool = True
     concurrency: int = 1
     requests_per_second: float | None = None
+    tool_timeout: float = 0.0
+    context_max_chars: int = 0
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> "SweepConfig":
@@ -137,6 +140,8 @@ def run_sweep(
             max_steps=config.max_steps,
             trial=trial,
             manifest=manifest_dict,
+            tool_timeout=config.tool_timeout,
+            context_budget=ContextBudget(max_chars=config.context_max_chars) if config.context_max_chars else None,
         )
 
     completed = 0
