@@ -224,6 +224,8 @@ _T = ("get_ticket", "search_tickets", "search_agents", "get_agent", "assign_tick
       "set_priority", "escalate_ticket", "close_ticket")
 _T_RO = ("get_ticket", "search_tickets", "search_agents", "get_agent")
 
+ALL_TOOLS = _T
+
 
 TASKS: list[TaskSpec] = [
     TaskSpec(

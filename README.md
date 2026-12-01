@@ -166,6 +166,34 @@ uv run --locked python -m faultline.sweep --config configs/smoke.yaml
 
 The smoke config writes its report to `experiments/smoke_sweep/report/REPORT.md`.
 
+## The product agent
+
+The same loop, tools, environments and scoring rules also run as a small customer-service
+product: FastAPI + SQLite + an embedded chat page, started with `python -m faultline.agent`.
+
+- **Same tools, same world.** The retail / airline / support domains reuse the benchmark's
+  tool registry, environments and initial states, so the exact tools a model is graded on
+  are the ones the product agent calls.
+- **Self-check gate (the innovation).** Before an answer reaches the user it must pass the
+  benchmark's evidence rules applied live: every mutation must be grounded in a fresh read
+  of the same entity (`read_before_mutation`), the answer must not claim success the state
+  does not show (`claim_matches_state`), and it must be a real answer (`answer_present`).
+  A blocked answer gets one corrective round in which the model sees why it was blocked.
+- **Eval-in-the-loop.** Every session exports to the benchmark's episode format
+  (`POST /api/sessions/{id}/export`), so FaultLine can grade the product agent offline with
+  the exact same rules that gated it live — no separate evaluation harness.
+- **Production touches.** Bounded retry on transport faults, the environment clock injected
+  into the system prompt, per-user API keys, and one private world state per session.
+
+```bash
+uv sync --locked --extra agent
+OPENAI_API_KEY=... python -m faultline.agent   # serves http://127.0.0.1:8000
+```
+
+`POST /api/users` creates a user and returns an API key; the session routes take it as
+`X-API-Key`. `GET /api/domains`, `POST /api/sessions`, `POST|GET /api/sessions/{id}/messages`,
+`POST /api/sessions/{id}/export`.
+
 ## Repository layout
 
 ```
@@ -176,6 +204,7 @@ src/faultline/
   stats/       bootstrap, retention, pass@k / pass^k, ranking
   sampling/    uncertainty-guided trial allocation
   reporting/   manifest, tables, plots, replay
+  agent/       product agent: self-check gate, chat service, session export
 configs/       experiment configs
 scripts/       setup and one-click reproduction
 docs/          protocol notes and experiment reports
@@ -195,6 +224,7 @@ docs/          protocol notes and experiment reports
 | Allocation policy + oracle-bounded simulation study | done |
 | Report generation: tables, figures, CSV, trace replay | done |
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
+| Product agent: chat service, self-check gate, session export | done |
 | Real-model sweep on 2 GPUs | planned |
 
 ## Relation to prior work

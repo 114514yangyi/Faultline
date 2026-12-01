@@ -304,6 +304,8 @@ _AGENT = (
 _TOOLS_RW = ("get_order", "search_orders", "get_customer", "create_refund", "get_inventory")
 _TOOLS_RO = ("get_order", "search_orders", "get_customer", "get_inventory", "update_shipping_address")
 
+ALL_TOOLS = tuple(dict.fromkeys(_TOOLS_RW + _TOOLS_RO))
+
 
 def _state_with_prepaid_refund() -> dict[str, Any]:
     state = build_state()

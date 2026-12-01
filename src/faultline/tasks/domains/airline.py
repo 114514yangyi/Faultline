@@ -201,6 +201,8 @@ _T = ("get_booking", "search_bookings", "get_flight", "get_fare_rules",
       "cancel_booking", "refund_booking", "change_flight")
 _T_RO = ("get_booking", "search_bookings", "get_flight", "get_fare_rules")
 
+ALL_TOOLS = _T
+
 
 TASKS: list[TaskSpec] = [
     TaskSpec(
