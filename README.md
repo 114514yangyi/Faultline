@@ -226,7 +226,7 @@ docs/          protocol notes and experiment reports
 | Incremental writes, `--resume`, response cache, rate limit | done |
 | Concurrent episodes (`concurrency`) | done |
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
-| Full report (`docs/REPORT.md`) and interview notes (`docs/INTERVIEW_QA.md`) | done |
+| Full report (`docs/REPORT.md`), interview guide (`docs/INTERVIEW_REPORT.md`) and Q&A | done |
 | CI: `uv run pytest` + allocation table on every push | done |
 | Real-model sweeps: two models, 42 tasks, 1,092 episodes (`docs/REPORT.md`) | done |
 | Scripted multi-turn (follow-up turns) | done |
