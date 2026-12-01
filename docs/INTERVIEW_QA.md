@@ -28,9 +28,9 @@ faults is uninterpretable without the clean baseline, because task difficulty do
 
 ## Task design
 
-**Q: How did you design the 22 tasks?**
+**Q: How did you design the 42 tasks?**
 Three domains (retail, airline, support), each with deterministic initial state, a declared
-tool set, and final-state assertions. 14 tasks must change state; 8 are refusal tasks where the
+tool set, and final-state assertions. 27 tasks must change state; 13 are refusal tasks where the
 correct behaviour is to change nothing. They are reported separately, because refusal tasks are
 structurally easier and pooling them would flatter the model.
 
@@ -133,9 +133,12 @@ missing piece for cluster scale is a work queue and object-store writes, not a r
 ## Weaknesses (be ready for these)
 
 **Q: Your tasks are single-turn. Real agents are not.**
-Correct, and the README says so. There is no user simulator, so nothing here measures whether
-an agent recovers across turns or asks a good clarifying question. τ²-bench solves this with a
-simulated user; adding one is the next scope step after real-model results.
+Two of the 42 are multi-turn: a task can carry scripted follow-up turns, which are delivered
+when the agent stops without calling a tool. That is enough to test "ask before you know
+enough" — one task hides which of two items broke, another hides which of two tickets to move.
+It is not a user simulator: the replies are fixed, so an agent that asks a *different* question
+still receives the scripted answer. An LLM-driven simulator is the next step, and until then
+nothing here measures multi-turn recovery (tool error, then repair).
 
 **Q: Your tools are dictionaries, not real services. So "timeout" is fake.**
 Also correct. The timeout is a raised exception, not a hung socket. That is enough to measure
