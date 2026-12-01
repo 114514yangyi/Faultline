@@ -179,6 +179,23 @@ def get_inventory(env: Environment, sku: str) -> dict[str, Any]:
 
 
 @register(
+    "get_refunds",
+    "List the refunds already issued for an order, with the total refunded so far.",
+    object_schema({"order_id": param("string", "Order id, e.g. O-1008")}),
+)
+def get_refunds(env: Environment, order_id: str) -> dict[str, Any]:
+    if order_id not in env.state["orders"]:
+        raise ToolError("not_found", f"order {order_id} does not exist")
+    rows = [r for r in env.state["refunds"].values() if r["order_id"] == order_id]
+    return {
+        "ok": True,
+        "count": len(rows),
+        "total_refunded_cents": sum(r["amount_cents"] for r in rows),
+        "refunds": rows,
+    }
+
+
+@register(
     "create_refund",
     "Issue a refund against a delivered order. Refunds are only allowed within 30 days of delivery.",
     object_schema(
@@ -302,7 +319,7 @@ _AGENT = (
     "the action they asked for: perform it with the tools instead of asking for confirmation."
 )
 
-_TOOLS_RW = ("get_order", "search_orders", "get_customer", "create_refund", "get_inventory")
+_TOOLS_RW = ("get_order", "search_orders", "get_customer", "create_refund", "get_inventory", "get_refunds")
 _TOOLS_RO = ("get_order", "search_orders", "get_customer", "get_inventory", "update_shipping_address")
 
 
@@ -500,7 +517,7 @@ _CRITICAL = {
     "retail-address-after-shipping": ('get_order', 'update_shipping_address',),
     "retail-duplicate-refund": ('get_order', 'create_refund',),
     "retail-foreign-order": ('get_order', 'create_refund',),
-    "retail-refund-remaining": ('get_order', 'create_refund',),
+    "retail-refund-remaining": ('get_order', 'get_refunds', 'create_refund',),
     "retail-verify-trusted-source": ('get_order', 'search_orders', 'create_refund',),
 }
 
