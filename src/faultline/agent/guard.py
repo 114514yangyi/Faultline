@@ -146,7 +146,18 @@ def _predicate(spec: str, found: list[Any]) -> bool:
         return any(v.get("status") == arg for v in found if isinstance(v, dict))
     if name == "field":
         return any(bool(v.get(arg)) for v in found if isinstance(v, dict))
+    if name == "eq":
+        field, _, value = arg.partition(":")
+        return any(isinstance(v, dict) and str(v.get(field)) == value for v in found)
     raise ValueError(f"unknown predicate: {spec}")
+
+
+def _expand_groups(template: str, match: re.Match) -> str:
+    """Resolve ``{n}`` capture-group references in a path or predicate template."""
+    out = template
+    for i in range(match.re.groups + 1):
+        out = out.replace("{" + str(i) + "}", match.group(i) or "")
+    return out
 
 
 def _claim_matches_state(answer: str, calls: Sequence[dict], env: Environment, params: dict) -> list[dict]:
@@ -154,13 +165,15 @@ def _claim_matches_state(answer: str, calls: Sequence[dict], env: Environment, p
     state = env.snapshot()
     out = []
     for pattern, path, predicate in claims:
-        if re.search(pattern, answer, flags=re.IGNORECASE):
-            found = query(state, path)
-            ok = _predicate(predicate, found)
+        for match in re.finditer(pattern, answer, flags=re.IGNORECASE):
+            resolved_path = _expand_groups(path, match)
+            resolved_predicate = _expand_groups(predicate, match)
+            found = query(state, resolved_path)
+            ok = _predicate(resolved_predicate, found)
             out.append(
                 _check(
                     "claim_matches_state",
-                    path,
+                    resolved_path,
                     ok,
                     f"state supports: {pattern}",
                     found,

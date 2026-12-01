@@ -178,12 +178,16 @@ product: FastAPI + SQLite + an embedded chat page, started with `python -m fault
   domain's rule table before it reaches the user; a shared engine applies the rules, so
   adding a rule is a config change, not a code change. Six data-driven rules:
   `read_before_mutation` — a mutation is only allowed after a fresh read of the same
-  entity; `claim_matches_state` — success claims must match environment state;
-  `amount_matches_state` — every dollar figure in the answer must match the environment;
-  `no_cross_customer` — the trace must never touch another customer's entities;
-  `policy_stated_correctly` — restated policies (refund window, fare classes, team routing)
-  must match tool-returned facts; `answer_present` — the answer must be a real answer.
-  A blocked answer gets one corrective round in which the model sees why it was blocked.
+  entity; `claim_matches_state` — success claims must match environment state, and they
+  are *entity-scoped*: claiming a refund for order X is checked against X's refund, not
+  against "some refund exists somewhere"; `amount_matches_state` — every dollar figure
+  in the answer must match the environment; `no_cross_customer` — the trace must never
+  touch another customer's entities; `policy_stated_correctly` — restated policies
+  (refund window, fare classes, team routing) must match tool-returned facts;
+  `answer_present` — the answer must be a real answer. A blocked answer gets one
+  corrective round in which the model sees why it was blocked. The gate is validated
+  adversarially: `python -m faultline.agent.redteam` runs a monitor-red-teaming suite
+  (scripted evasion and benign pairs, every attack pinned in CI).
 - **Eval-in-the-loop.** Every session exports to the benchmark's episode format
   (`POST /api/sessions/{id}/export`), and a review CLI re-grades all production sessions
   with the *current* rule set — a tightened rule shows up as live pass/fail flips, so the
@@ -194,6 +198,7 @@ product: FastAPI + SQLite + an embedded chat page, started with `python -m fault
 ```bash
 uv sync --locked --extra agent
 OPENAI_API_KEY=... python -m faultline.agent   # serves http://127.0.0.1:8000
+python -m faultline.agent.redteam --out experiments/agent_redteam  # adversarial gate validation
 ```
 
 `POST /api/users` creates a user and returns an API key; the session routes take it as
@@ -224,7 +229,7 @@ src/faultline/
   stats/       bootstrap, retention, pass@k / pass^k, ranking
   sampling/    uncertainty-guided trial allocation
   reporting/   manifest, tables, plots, replay
-  agent/       product agent: self-check gate, chat service, session export
+  agent/       product agent: self-check gate (+ red-team), chat service, session export
 configs/       experiment configs
 scripts/       setup and one-click reproduction
 docs/          protocol notes and experiment reports
@@ -254,6 +259,28 @@ FaultLine reuses the *task and environment conventions* of the τ²-bench family
 commits (see `scripts/fetch_third_party.sh`). What is implemented here — the fault
 taxonomy, the injection layer, the paired statistics and the sampling policy — is not
 provided by those projects.
+
+The product agent is positioned against three 2026 lines of work:
+
+- **Guardrail frameworks** (NVIDIA NeMo Guardrails with its Colang DSL, Guardrails AI's
+  validator hub, commercial Galileo / Lakera / Azure layers) mostly validate *form,
+  content and safety* — regex, classifiers, LLM-as-judge. The self-check gate instead
+  validates *claims against a private world state*: did the refund the answer announces
+  actually happen, for the entity the answer names? The gate is deliberately its own
+  small engine rather than a framework dependency, because the same rule table must
+  grade offline episodes deterministically — that is what makes eval-in-the-loop a
+  single code path instead of a live system and a separate scorer.
+- **Monitor and verifier research** (monitor red teaming in *Reliable Weak-to-Strong
+  Monitoring of LLM Agents*, trajectory-level guardrails in *GuardianAgentBench*,
+  TEE-attested *proof-of-guardrail*). The gate is a blocking monitor in that taxonomy,
+  and it is validated the way those papers validate monitors: an adversarial red-team
+  suite (`python -m faultline.agent.redteam`, pinned in CI). The lightweight answer to
+  proof-of-guardrail is the exported episode: every delivered answer can be re-graded
+  offline from its stored trace with the exact rules that gated it.
+- **Online evaluation platforms** (LangSmith, Honeyhive, Databricks MLflow sell "online
+  evaluations" over production traces). The review CLI re-implements that loop for this
+  product: batch-export sessions, re-grade them with the *current* rule set, and report
+  live pass/fail flips as the rules change.
 
 ## License
 
