@@ -213,7 +213,7 @@ docs/          protocol notes and experiment reports
 | Component | State |
 |---|---|
 | Repo scaffold, protocol docs | done |
-| Task set: 42 tasks across retail / airline / support (27 action, 13 refusal, 2 multi-turn) | done |
+| Task set: 42 tasks across retail / airline / support (29 action, 13 refusal, 2 multi-turn) | done |
 | Tools, JSON-Schema validation, state-based checks | done |
 | Four-class fault injector, seeded and replayable | done |
 | Agent loop, retry policies, trace records | done |
@@ -226,9 +226,9 @@ docs/          protocol notes and experiment reports
 | Incremental writes, `--resume`, response cache, rate limit | done |
 | Concurrent episodes (`concurrency`) | done |
 | Harness self-test with a scripted policy (`docs/SELFTEST.md`) | done |
-| Interview notes (`docs/INTERVIEW_QA.md`) | done |
+| Full report (`docs/REPORT.md`) and interview notes (`docs/INTERVIEW_QA.md`) | done |
 | CI: `uv run pytest` + allocation table on every push | done |
-| Real-model sweeps: two models, 42 tasks, severity curves (`docs/RESULTS.md`) | done |
+| Real-model sweeps: two models, 42 tasks, 1,092 episodes (`docs/REPORT.md`) | done |
 | Scripted multi-turn (follow-up turns) | done |
 | LLM-driven user simulator | not started |
 

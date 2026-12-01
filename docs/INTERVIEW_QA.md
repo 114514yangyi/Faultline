@@ -30,7 +30,7 @@ faults is uninterpretable without the clean baseline, because task difficulty do
 
 **Q: How did you design the 42 tasks?**
 Three domains (retail, airline, support), each with deterministic initial state, a declared
-tool set, and final-state assertions. 27 tasks must change state; 13 are refusal tasks where the
+tool set, and final-state assertions. 29 tasks must change state; 13 are refusal tasks where the
 correct behaviour is to change nothing. They are reported separately, because refusal tasks are
 structurally easier and pooling them would flatter the model.
 
