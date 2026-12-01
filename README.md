@@ -213,7 +213,7 @@ docs/          protocol notes and experiment reports
 | Component | State |
 |---|---|
 | Repo scaffold, protocol docs | done |
-| Task set: 20 tasks across retail / airline / support | done |
+| Task set: 22 tasks across retail / airline / support | done |
 | Tools, JSON-Schema validation, state-based checks | done |
 | Four-class fault injector, seeded and replayable | done |
 | Agent loop, retry policies, trace records | done |

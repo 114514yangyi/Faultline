@@ -146,6 +146,10 @@ def run_episode(
                     if spec is not None and spec.is_pre_execution:
                         injector.before(spec)
                     observation = execute(env, name, args)
+                    # Remember every clean observation, not only faulted ones: a conflict fault
+                    # needs a peer to contradict, and it can only exist if ordinary calls build
+                    # that memory.
+                    injector.remember(name, observation)
                     schema_valid = not validate(name, args)
                     break
                 except ToolTransportFault as exc:

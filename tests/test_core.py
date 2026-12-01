@@ -9,9 +9,9 @@ from faultline.tasks.registry import execute, get_spec
 
 
 def test_catalog_has_twenty_tasks_across_three_domains():
-    assert len(ALL_TASKS) == 20
+    assert len(ALL_TASKS) == 22
     assert {t.domain for t in ALL_TASKS} == {"retail", "airline", "support"}
-    assert len({t.id for t in ALL_TASKS}) == 20
+    assert len({t.id for t in ALL_TASKS}) == 22
 
 
 def test_every_task_only_uses_registered_tools():
@@ -118,11 +118,15 @@ def test_semantic_stale_status_is_plausible_but_wrong():
 
 def test_conflict_needs_a_peer_and_contradicts_it():
     inj = FaultInjector(classes=(FaultClass.CONFLICT,), rate=1.0, seed=0, task_id="t", trial=0)
-    spec = inj.decide("get_order", 0)
+    # No peer yet: the injector must not spend an attempt on a contradiction it cannot deliver.
+    assert inj.decide("get_order", 0) is None
+
+    inj.remember("search_orders", {"ok": True, "count": 1, "orders": [{"id": "O-1001", "status": "cancelled"}]})
+    spec = inj.decide("get_order", 1)
     assert spec is not None
     first = {"ok": True, "order": {"id": "O-1001", "status": "delivered"}}
-    inj.remember("search_orders", {"ok": True, "count": 1, "orders": [{"id": "O-1001", "status": "cancelled"}]})
     shown, injected = inj.after(spec, "get_order", 1, first)
+    assert injected.applied is True
     assert injected.detail.get("peer_tool") == "search_orders"
     assert shown["order"]["status"] == "cancelled"
 
@@ -142,11 +146,25 @@ def test_injection_only_targets_critical_tools():
 
 
 def test_unapplied_content_fault_is_marked_not_delivered():
-    """A conflict with no peer never reaches the model, so it must not count as a fault."""
-    inj = FaultInjector(classes=(FaultClass.CONFLICT,), rate=1.0, seed=0, task_id="t", trial=0)
-    spec = inj.decide("get_order", 0)
+    """A payload with no field worth damaging must not be reported as a delivered fault."""
+    inj = FaultInjector(
+        classes=(FaultClass.SCHEMA,), rate=1.0, seed=0, task_id="t", trial=0,
+        kinds={FaultClass.SCHEMA: ("rename_key",)},
+    )
+    spec = inj.decide("get_thing", 0)
     assert spec is not None
-    clean = {"ok": True, "order": {"id": "O-1", "status": "delivered"}}
-    shown, injected = inj.after(spec, "get_order", 0, clean)
+    clean = {"ok": True, "thing": {"alpha": 1}}
+    shown, injected = inj.after(spec, "get_thing", 0, clean)
     assert injected.applied is False
     assert shown == clean
+
+
+def test_conflict_creates_a_disagreement_even_when_the_peer_agrees():
+    inj = FaultInjector(classes=(FaultClass.CONFLICT,), rate=1.0, seed=0, task_id="t", trial=0)
+    inj.remember("search_orders", {"ok": True, "count": 1, "orders": [{"id": "O-1", "status": "delivered"}]})
+    spec = inj.decide("get_order", 1)
+    assert spec is not None
+    clean = {"ok": True, "order": {"id": "O-1", "status": "delivered"}}
+    shown, injected = inj.after(spec, "get_order", 1, clean)
+    assert injected.applied is True
+    assert shown["order"]["status"] != "delivered"

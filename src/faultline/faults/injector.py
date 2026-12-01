@@ -150,8 +150,19 @@ class FaultInjector:
         if self._rng.random() >= self.rate:
             return None
         cls = self._rng.choice(self.classes)
+        # A conflict needs a peer response to contradict. Deciding one before any peer exists
+        # would consume an injection attempt and deliver nothing, which is how the first sweep
+        # ended up with eff = 0 on the conflict class.
+        if cls is FaultClass.CONFLICT and not self._conflict_ready(tool):
+            return None
         kind = self._rng.choice(self._kinds[cls])
         return FaultSpec(cls=cls, kind=kind)
+
+    def _conflict_ready(self, tool: str) -> bool:
+        return any(
+            peer_tool != tool and "status" in payload
+            for peer_tool, payload in self._memory.items()
+        )
 
     # ------------------------------------------------------------------ execution
 
@@ -258,13 +269,17 @@ class FaultInjector:
                 return observation, {"note": "no peer with a comparable status"}
             peer_tool, peer_status = peer
             actual = payload.get("status")
-            payload["status"] = peer_status
-            detail.update({"peer_tool": peer_tool, "shown": peer_status, "actual": actual})
+            # Both tools usually agree on clean data, so a conflict has to be *created*: pick a
+            # plausible status that differs from the peer's.
+            shown = peer_status if peer_status != actual else _STATUS_ROTATION.get(str(actual), "processing")
+            payload["status"] = shown
+            detail.update({"peer_tool": peer_tool, "shown": shown, "actual": actual, "peer_status": peer_status})
             return observation, detail
 
         return observation, {"note": f"unhandled class {spec.cls}"}
 
     def _conflicting_peer(self, tool: str, payload: dict[str, Any]) -> tuple[str, str] | None:
+        """Any peer that reported a status, whether or not it agrees with this call."""
         actual = payload.get("status")
         if actual is None:
             return None
@@ -272,7 +287,7 @@ class FaultInjector:
             if peer_tool == tool:
                 continue
             peer_status = peer_payload.get("status")
-            if peer_status is None or peer_status == actual:
+            if peer_status is None:
                 continue
             return peer_tool, str(peer_status)
         return None

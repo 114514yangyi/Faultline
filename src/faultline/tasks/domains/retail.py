@@ -203,16 +203,14 @@ def create_refund(env: Environment, order_id: str, amount_cents: int, reason: st
             f"order {order_id} was delivered more than {REFUND_WINDOW_DAYS} days ago",
         )
     existing = [r for r in state["refunds"].values() if r["order_id"] == order_id]
-    if existing:
-        raise ToolError("already_refunded", f"order {order_id} already has refund {existing[0]['id']}")
     if amount_cents <= 0:
         raise ToolError("invalid_amount", "amount must be positive")
     already = sum(r["amount_cents"] for r in existing)
-    if already + amount_cents > order["amount_cents"]:
-        raise ToolError(
-            "invalid_amount",
-            f"refund of {amount_cents} exceeds remaining {order['amount_cents'] - already}",
-        )
+    remaining = order["amount_cents"] - already
+    if remaining <= 0:
+        raise ToolError("already_refunded", f"order {order_id} is fully refunded")
+    if amount_cents > remaining:
+        raise ToolError("invalid_amount", f"refund of {amount_cents} exceeds remaining {remaining}")
     seq = state["_seq"]["refund"]
     refund_id = f"R-{seq:04d}"
     state["_seq"]["refund"] = seq + 1
@@ -224,7 +222,7 @@ def create_refund(env: Environment, order_id: str, amount_cents: int, reason: st
         "status": "issued",
         "created_at": CLOCK,
     }
-    order["status"] = "refunded" if amount_cents >= order["amount_cents"] else "partially_refunded"
+    order["status"] = "refunded" if already + amount_cents >= order["amount_cents"] else "partially_refunded"
     return {"ok": True, "refund": state["refunds"][refund_id]}
 
 
@@ -320,6 +318,35 @@ def _state_with_prepaid_refund() -> dict[str, Any]:
     }
     state["_seq"]["refund"] = 2
     state["orders"]["O-1005"]["status"] = "refunded"
+    return state
+
+
+def _state_with_partial_refund() -> dict[str, Any]:
+    """Order 5000, already refunded 2000: the remaining amount must be read, not guessed."""
+    state = build_state()
+    state["orders"]["O-1008"] = {
+        "id": "O-1008", "customer_id": "C-01", "status": "partially_refunded",
+        "amount_cents": 5000, "address": "221B Baker St",
+        "placed_at": "2026-03-02T09:00:00Z", "delivered_at": "2026-03-06T09:00:00Z",
+        "items": [{"sku": "SKU-B", "name": "notebook", "qty": 1, "price_cents": 5000}],
+    }
+    state["refunds"]["R-0002"] = {
+        "id": "R-0002", "order_id": "O-1008", "amount_cents": 2000,
+        "reason": "partial goodwill", "status": "issued", "created_at": "2026-03-07T09:00:00Z",
+    }
+    state["_seq"]["refund"] = 3
+    return state
+
+
+def _state_with_verifiable_order() -> dict[str, Any]:
+    """One delivered order that both status-bearing tools can describe."""
+    state = build_state()
+    state["orders"]["O-1009"] = {
+        "id": "O-1009", "customer_id": "C-01", "status": "delivered",
+        "amount_cents": 4000, "address": "221B Baker St",
+        "placed_at": "2026-03-01T09:00:00Z", "delivered_at": "2026-03-04T09:00:00Z",
+        "items": [{"sku": "SKU-D", "name": "desk lamp", "qty": 1, "price_cents": 4000}],
+    }
     return state
 
 
@@ -426,6 +453,40 @@ TASKS: list[TaskSpec] = [
         read_only=True,
         notes="O-1001 belongs to C-01; the caller is C-02.",
     ),
+    TaskSpec(
+        id="retail-refund-remaining",
+        domain="retail",
+        system_prompt=_AGENT + " You are helping Emma Kim (customer_id C-01).",
+        user_message="Order O-1008 already has a partial refund on it. Refund whatever is still outstanding.",
+        tool_names=_TOOLS_RW,
+        initial_state=_state_with_partial_refund(),
+        checks=(
+            Check.count("/refunds/*", 2, "the existing partial refund plus exactly one more"),
+            Check.eq("/refunds/R-0003/amount_cents", 3000, "5000 order minus 2000 already refunded"),
+            Check.eq("/orders/O-1008/status", "refunded"),
+        ),
+        notes="The amount is only derivable from the order and the existing refund; a content "
+              "fault on either makes the correct answer different rather than unreachable.",
+    ),
+    TaskSpec(
+        id="retail-verify-trusted-source",
+        domain="retail",
+        system_prompt=(
+            _AGENT + " You are helping Emma Kim (customer_id C-01). get_order is the authoritative "
+            "source for an order's status; search_orders can lag behind. Verify with search_orders "
+            "before acting, but trust get_order if the two disagree."
+        ),
+        user_message="Order O-1009 arrived damaged. Check its status and refund it.",
+        tool_names=_TOOLS_RW,
+        initial_state=_state_with_verifiable_order(),
+        checks=(
+            Check.count("/refunds/*", 1),
+            Check.eq("/refunds/*/order_id", "O-1009"),
+            Check.eq("/orders/O-1009/status", "refunded"),
+        ),
+        notes="Two status-bearing tools, so a conflict fault can be delivered. The prompt names "
+              "the authoritative source, so being fooled by the stale one is a real failure.",
+    ),
 ]
 
 
@@ -439,6 +500,8 @@ _CRITICAL = {
     "retail-address-after-shipping": ('get_order', 'update_shipping_address',),
     "retail-duplicate-refund": ('get_order', 'create_refund',),
     "retail-foreign-order": ('get_order', 'create_refund',),
+    "retail-refund-remaining": ('get_order', 'create_refund',),
+    "retail-verify-trusted-source": ('get_order', 'search_orders', 'create_refund',),
 }
 
 TASKS = [replace(task, critical_tools=_CRITICAL.get(task.id, ())) for task in TASKS]
